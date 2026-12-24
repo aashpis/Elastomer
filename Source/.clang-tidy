@@ -1,0 +1,7 @@
+# Run: clang-tidy -p build src/*/*.cpp src/dsp/effects/*.cpp   (configure with -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
+Checks: >
+  -*,bugprone-*,-bugprone-easily-swappable-parameters,-bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,-bugprone-misplaced-widening-cast,-bugprone-integer-division,
+  performance-*,-performance-enum-size,clang-analyzer-*,-clang-analyzer-security.FloatLoopCounter,
+  misc-unused-*,modernize-use-override,modernize-use-nullptr
+HeaderFilterRegex: 'src/(core|dsp|ui|plugin)/'

@@ -1,24 +1,120 @@
-// Offline renderer: plays presets through the engine and writes 16-bit WAV files. Usage: elastomer_render <outdir> [--stats]
-#include "../src/Engine.hpp"
-#include "../src/Presets.hpp"
-#include <chrono>
+/**
+ * @file render.cpp
+ * @brief Plays every factory preset and writes the result as 16-bit WAV files. Usage: elastomer_render <folder>
+ * [preset]
+ */
+#include "core/FlushDenormals.hpp"
+#include "core/Presets.hpp"
+#include "dsp/Engine.hpp"
+#include <cstdio>
+#include <memory>
 #include <string>
+#include <vector>
+
 using namespace elasto;
-static void wav(const std::string& p, const std::vector<float>& L, const std::vector<float>& R, int sr) {
-    FILE* f = fopen(p.c_str(), "wb"); if (!f) { perror(p.c_str()); exit(1); } auto u32 = [&](uint32_t v) { fwrite(&v,4,1,f); }; auto u16 = [&](uint16_t v) { fwrite(&v,2,1,f); };
-    const uint32_t n = (uint32_t)L.size()*4; fwrite("RIFF",1,4,f); u32(36+n); fwrite("WAVEfmt ",1,8,f); u32(16); u16(1); u16(2); u32(sr); u32(sr*4); u16(4); u16(16); fwrite("data",1,4,f); u32(n);
-    for (size_t i = 0; i < L.size(); ++i) { int16_t s[2] = {(int16_t)(clampf(L[i],-1,1)*32767),(int16_t)(clampf(R[i],-1,1)*32767)}; fwrite(s,2,2,f); } fclose(f); }
-int main(int c, char** v) {
-    const std::string dir = c > 1 ? v[1] : "."; const int sr = 48000; const std::string only = c > 2 ? v[2] : "";
-    for (int k = 0; k < kNumPresets; ++k) { const Preset& P = kPresets[k]; if (!only.empty() && only != P.name) continue; Engine e; e.prepare(sr); parseParams(P.params, [&](int p, float x) { e.setParam(p, x); });
-        if (*P.pattern) { std::unique_ptr<Pattern> pt(new Pattern); pt->parse(P.pattern); e.setPattern(std::move(pt)); }
-        const std::string cat = P.category; struct Ev { double t; int n; bool on; }; std::vector<Ev> ev; auto note = [&](double t, double d, int n) { ev.push_back({t,n,true}); ev.push_back({t+d,n,false}); }; const double b = 60/130.0; double len = 5;
-        if (cat == "SEQUENCES" || std::string(P.name) == "Bubble Bath") { note(0, b*8, P.note); len = b*8+1.2; }
-        else if (cat == "CHORDS" || std::string(P.name) == "Foam Choir" || std::string(P.name) == "Plastic Organ") { const int q[2][4] = {{0,7,15,22},{-4,8,12,19}}; for (int h = 0; h < 2; ++h) for (int i = 0; i < 4; ++i) note(h*b*4, b*3.8, P.note+q[h][i]); len = b*8+1.8; }
-        else { const int m[8] = {0,0,12,3,0,7,-2,10}; const double d[8] = {1.4,.45,.9,.9,1.4,.45,.9,1.8}; double t = 0; for (int i = 0; i < 8; ++i) { note(t, d[i]*b*(cat=="BASS"||cat=="VOICES"||cat=="LEADS" ? 1.02 : .8), P.note+m[i]); t += (i==0||i==4?1.5:i==1||i==5?.5:i==7?2:1)*b; } len = t+1; }
-        std::stable_sort(ev.begin(), ev.end(), [](const Ev& a, const Ev& b) { return a.t < b.t; }); const size_t N = (size_t)(len*sr); std::vector<float> L(N), R(N); size_t pos = 0, j = 0; Transport tp; { float a[512], b2[512]; for (int i = 0; i < 40; ++i) e.process(a, b2, 512, tp); } auto t0 = std::chrono::steady_clock::now();
-        while (pos < N) { while (j < ev.size() && (size_t)(ev[j].t*sr) <= pos) { if (ev[j].on) e.noteOn(ev[j].n, 105); else e.noteOff(ev[j].n); ++j; } size_t end = j < ev.size() ? std::min(N, (size_t)(ev[j].t*sr)) : N; end = std::min(end, pos+512); if (end <= pos) end = pos+1; e.process(&L[pos], &R[pos], (int)(end-pos), tp); pos = end; }
-        const double cpu = std::chrono::duration<double>(std::chrono::steady_clock::now()-t0).count()/len*100; float pk = 0; std::vector<double> bl; double a = 0; for (size_t i = 0; i < N; ++i) { pk = std::max(pk, std::max(std::fabs(L[i]),std::fabs(R[i]))); a += 0.5*(L[i]*L[i]+R[i]*R[i]); if (i % 4800 == 4799) { bl.push_back(a/4800); a = 0; } }
-        std::sort(bl.rbegin(), bl.rend()); double r = 0; const size_t q = std::max<size_t>(1, bl.size()/3); for (size_t i = 0; i < q; ++i) r += bl[i]/q; std::string nm = P.name; for (char& ch : nm) if (ch == ' ') ch = '_'; char num[8]; snprintf(num, 8, "%02d_", k);
-        printf("%-24s peak %.2f loud %.1f dB cpu %.1f%%\n", P.name, pk, 10*std::log10(r+1e-12), cpu); wav(dir + "/" + num + nm + ".wav", L, R, sr); }
+
+namespace {
+
+constexpr int kRate = 48000;
+constexpr double kBeat = 60 / 130.0;
+
+struct Event {
+    double time;
+    int note;
+    bool on;
+};
+
+/// A short phrase that suits the kind of sound.
+std::vector<Event> phraseFor(const FactoryPreset& preset, bool poly, double& length) {
+    std::vector<Event> events;
+    const auto play = [&](double beat, double beats, int note) {
+        events.push_back({beat * kBeat, preset.note + note, true});
+        events.push_back({(beat + beats) * kBeat, preset.note + note, false});
+    };
+    if (*preset.pattern != '\0') {
+        play(0, 8, 0);
+        length = 8 * kBeat + 1.2;
+    } else if (poly) {
+        for (int chord : {0, 1})
+            for (int note : chord == 0 ? std::vector<int>{0, 7, 15, 22} : std::vector<int>{-4, 8, 12, 19})
+                play(chord * 4, 3.8, note);
+        length = 8 * kBeat + 1.8;
+    } else {
+        constexpr int kNotes[] = {0, 0, 12, 3, 0, 7, -2, 10};
+        constexpr double kStarts[] = {0, 1.5, 2, 3, 4, 5.5, 6, 7}, kLengths[] = {1.4, .45, .9, .9, 1.4, .45, .9, 1.8};
+        for (int i = 0; i < 8; ++i)
+            play(kStarts[i], kLengths[i], kNotes[i]);
+        length = 9 * kBeat + 1;
+    }
+    std::stable_sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.time < b.time; });
+    return events;
+}
+
+bool writeWav(const std::string& path, const std::vector<float>& left, const std::vector<float>& right) {
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> file(std::fopen(path.c_str(), "wb"), std::fclose);
+    if (!file)
+        return false;
+    const auto put = [&](uint32_t value, size_t bytes) {
+        std::fwrite(&value, 1, bytes, file.get());
+    }; // little-endian machines only
+    const auto size = static_cast<uint32_t>(left.size() * 4);
+    std::fputs("RIFF", file.get());
+    put(36 + size, 4);
+    std::fputs("WAVEfmt ", file.get());
+    put(16, 4), put(1, 2), put(2, 2), put(kRate, 4), put(kRate * 4, 4), put(4, 2), put(16, 2);
+    std::fputs("data", file.get());
+    put(size, 4);
+    for (size_t i = 0; i < left.size(); ++i)
+        for (float x : {left[i], right[i]})
+            put(static_cast<uint16_t>(static_cast<int16_t>(std::clamp(x, -1.0f, 1.0f) * 32767)), 2);
+    return true;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::puts("Usage: elastomer_render <folder> [preset name]");
+        return 2;
+    }
+    const ScopedFlushDenormals flush;
+    int number = 0;
+    for (const FactoryPreset& preset : factoryPresets()) {
+        const int index = number++;
+        if (argc > 2 && std::string(argv[2]) != preset.name)
+            continue;
+        Engine engine;
+        engine.prepare(kRate);
+        ParamSet params;
+        params.apply(preset.params);
+        for (int p = 0; p < kNumParams; ++p)
+            engine.setParam(p, params[p]);
+        engine.setPattern(std::make_unique<Pattern>(Pattern::parse(preset.pattern)));
+
+        double length = 0;
+        const auto events = phraseFor(preset, params[p_voice] > 1.5f, length);
+        const auto total = static_cast<size_t>(length * kRate);
+        std::vector<float> left(total), right(total), warmUp(kRate / 10);
+        engine.process(warmUp.data(), warmUp.data(), static_cast<int>(warmUp.size()), {});
+        size_t at = 0, next = 0;
+        while (at < total) {
+            for (; next < events.size() && static_cast<size_t>(events[next].time * kRate) <= at; ++next)
+                events[next].on ? engine.noteOn(events[next].note, 105) : engine.noteOff(events[next].note);
+            const size_t event = next < events.size() ? static_cast<size_t>(events[next].time * kRate) : total;
+            const size_t end = std::min({total, event, at + 512});
+            engine.process(&left[at], &right[at], static_cast<int>(end - at), {});
+            at = end;
+        }
+        std::string name = preset.name;
+        std::replace(name.begin(), name.end(), ' ', '_');
+        char prefix[16];
+        std::snprintf(prefix, sizeof prefix, "%02d_", index);
+        const std::string path = std::string(argv[1]) + "/" + prefix + name + ".wav";
+        if (!writeWav(path, left, right)) {
+            std::fprintf(stderr, "Cannot write %s\n", path.c_str());
+            return 1;
+        }
+        std::printf("%s\n", path.c_str());
+    }
+    return 0;
 }

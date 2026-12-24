@@ -474,8 +474,8 @@ class PluginVst3
                 break;
             case 129:
                 eventStorage.type = CC_Pitchbend;
-                eventStorage.midi[1] = std::max(0, std::min(16384, (int)(normalized * 16384))) & 0x7f;
-                eventStorage.midi[2] = std::max(0, std::min(16384, (int)(normalized * 16384))) >> 7;
+                eventStorage.midi[1] = std::max(0, std::min(16383, (int)(normalized * 16384))) & 0x7f;
+                eventStorage.midi[2] = std::max(0, std::min(16383, (int)(normalized * 16384))) >> 7;
                 break;
             default:
                 eventStorage.type = CC_Normal;
@@ -1575,6 +1575,11 @@ public:
                     // if there are any MIDI CC events as parameter changes, handle them here
                     if (canAppendMoreEvents && rindex >= kVst3InternalParameterMidiCC_start && rindex < kVst3InternalParameterCount)
                     {
+                        // channel mode messages (all notes off etc) look the same as a controller resting at 0, ignore them
+                        const uint32_t cc = (rindex - kVst3InternalParameterMidiCC_start) % 130;
+                        if (cc >= 120 && cc < 128)
+                            continue;
+
                         for (int32_t j = 0, pcount = v3_cpp_obj(queue)->get_point_count(queue); j < pcount; ++j)
                         {
                             if (v3_cpp_obj(queue)->get_point(queue, j, &offset, &normalized) != V3_OK)
@@ -1596,14 +1601,26 @@ public:
                     continue;
 
                 // if there are any parameter changes at frame 0, handle them here
-                if (v3_cpp_obj(queue)->get_point(queue, 0, &offset, &normalized) != V3_OK)
-                    break;
+                // NOTE a queue can hold more than one point for frame 0, for example Ableton Live sends its own last known
+                // value when an edit begins, followed by the edited value. The last point for a frame is the valid one.
+                bool found = false;
+                double value = 0.0;
 
-                if (offset != 0)
+                for (int32_t j = 0, pcount = v3_cpp_obj(queue)->get_point_count(queue); j < pcount; ++j)
+                {
+                    if (v3_cpp_obj(queue)->get_point(queue, j, &offset, &normalized) != V3_OK)
+                        break;
+                    if (offset > 0)
+                        break;
+                    found = true;
+                    value = normalized;
+                }
+
+                if (! found)
                     continue;
 
                 const uint32_t index = rindex - kVst3InternalParameterCount;
-                _setNormalizedPluginParameterValue(index, normalized);
+                _setNormalizedPluginParameterValue(index, value);
             }
         }
 
@@ -1720,7 +1737,8 @@ public:
         {
             const uint32_t index = static_cast<uint32_t>(rindex - kVst3InternalParameterMidiCC_start);
             info->flags = V3_PARAM_CAN_AUTOMATE | V3_PARAM_IS_HIDDEN;
-            info->step_count = 127;
+            info->step_count = index % 130 == 129 ? 16383 : 127;
+            info->default_normalised_value = index % 130 == 129 ? 0.5 : 0.0;
             char ccstr[24];
             snprintf(ccstr, sizeof(ccstr), "MIDI Ch. %d CC %d", static_cast<uint8_t>(index / 130) + 1, index % 130);
             strncpy_utf16(info->title, ccstr, 128);
@@ -2015,7 +2033,7 @@ public:
             rindex >= kVst3InternalParameterMidiCC_start &&
            #endif
             rindex < kVst3InternalParameterCount)
-            return 0.0;
+            return (rindex - kVst3InternalParameterMidiCC_start) % 130 == 129 ? 0.5 : 0.0;
        #endif
 
       #if DPF_VST3_USES_SEPARATE_CONTROLLER || DISTRHO_PLUGIN_WANT_LATENCY || DISTRHO_PLUGIN_WANT_PROGRAMS
@@ -2345,6 +2363,28 @@ public:
         if (std::strcmp(msgid, "state-set") == 0)
         {
             const v3_result res = notify_state(attrs);
+
+           #if !DPF_VST3_USES_SEPARATE_CONTROLLER
+            // a state can carry a whole preset: pick up changed parameters and tell the host about all of them at once
+            if (res == V3_OK)
+            {
+                bool changed = false;
+
+                for (uint32_t i=0; i<fParameterCount; ++i)
+                {
+                    if (fPlugin.isParameterOutputOrTrigger(i))
+                        continue;
+                    const float value = fPlugin.getParameterValue(i);
+                    if (d_isEqual(fCachedParameterValues[kVst3InternalParameterBaseCount + i], value))
+                        continue;
+                    fCachedParameterValues[kVst3InternalParameterBaseCount + i] = value;
+                    changed = true;
+                }
+
+                if (changed && fComponentHandler != nullptr)
+                    v3_cpp_obj(fComponentHandler)->restart_component(fComponentHandler, V3_RESTART_PARAM_VALUES_CHANGED);
+            }
+           #endif
 
            #if DPF_VST3_USES_SEPARATE_CONTROLLER
             if (res != V3_OK)

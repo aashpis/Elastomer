@@ -1,0 +1,69 @@
+# Builds the Mac plugins (Apple Silicon and Intel in one file), tests them and offers them as a download.
+name: Mac build
+on:
+  push:
+    branches: [main, mac-build]
+    paths: ["Source/**", ".github/workflows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-14
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: Source
+    env:
+      PLUGINS: build-mac/bin
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build-mac -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build-mac --parallel 4
+
+      - name: Run the tests
+        run: ctest --test-dir build-mac --output-on-failure
+
+      - name: Check and sign the plugins
+        run: |
+          ls -la "$PLUGINS"
+          for plugin in vst3 clap component; do
+            bundle="$PLUGINS/Elastomer.$plugin"
+            lipo "$bundle/Contents/MacOS/Elastomer" -verify_arch arm64 x86_64
+            codesign --force --deep --sign - "$bundle"
+            codesign --verify --deep --strict "$bundle"
+          done
+
+      # Uploaded before the validators run, so that a failed check does not hide the plugins.
+      - name: Pack
+        run: |
+          mkdir out
+          for plugin in vst3 clap component; do
+            ditto -c -k --keepParent "$PLUGINS/Elastomer.$plugin" "out/Elastomer.$plugin.zip"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Elastomer-macOS
+          path: Source/out
+          if-no-files-found: error
+
+      - name: Validate the VST3 (pluginval)
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          ditto -x -k pluginval.zip .
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --timeout-ms 120000 --validate "$PWD/$PLUGINS/Elastomer.vst3"
+
+      - name: Validate the Audio Unit (auval)
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "$PLUGINS/Elastomer.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 5
+          auval -v aumu Elst ElsA

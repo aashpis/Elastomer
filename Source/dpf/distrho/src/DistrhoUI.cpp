@@ -99,6 +99,21 @@ static double getDesktopScaleFactor(const uintptr_t parentWindowHandle)
    #if defined(DISTRHO_OS_WASM)
     return emscripten_get_device_pixel_ratio();
    #elif defined(DISTRHO_OS_WINDOWS)
+    // Elastomer patch: ask for the DPI of the actual parent window first. Per-process answers are wrong in hosts
+    // that show plugin windows in a different DPI mode than their own (then Windows enlarges the window as a bitmap).
+    if (parentWindowHandle != 0)
+    {
+        typedef UINT(WINAPI* PFN_GetDpiForWindow)(HWND);
+        if (const HMODULE user32 = GetModuleHandleA("user32.dll"))
+        {
+            const PFN_GetDpiForWindow GetDpiForWindow
+                = reinterpret_cast<PFN_GetDpiForWindow>(reinterpret_cast<void*>(GetProcAddress(user32, "GetDpiForWindow")));
+            if (GetDpiForWindow != nullptr)
+                if (const UINT dpi = GetDpiForWindow(reinterpret_cast<HWND>(parentWindowHandle)))
+                    return dpi / 96.0;
+        }
+    }
+
     if (const HMODULE Shcore = LoadLibraryA("Shcore.dll"))
     {
         typedef HRESULT(WINAPI* PFN_GetProcessDpiAwareness)(HANDLE, DWORD*);

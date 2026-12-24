@@ -204,6 +204,18 @@ puglWinGetMonitor(const PuglView* const view)
 static double
 puglWinGetViewScaleFactor(const PuglView* const view)
 {
+  // Elastomer patch: prefer the DPI of this very window (Windows 10 1607+)
+  const HMODULE user32 = GetModuleHandleA("user32.dll");
+  if (user32 && view->impl->hwnd) {
+    typedef UINT(WINAPI * PFN_GetDpiForWindow)(HWND);
+    const PFN_GetDpiForWindow GetDpiForWindow =
+      (PFN_GetDpiForWindow)(void*)GetProcAddress(user32, "GetDpiForWindow");
+    const UINT dpi = GetDpiForWindow ? GetDpiForWindow(view->impl->hwnd) : 0;
+    if (dpi) {
+      return (double)dpi / 96.0;
+    }
+  }
+
   const HMODULE shcore =
     LoadLibraryEx(TEXT("Shcore.dll"), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
   if (!shcore) {
