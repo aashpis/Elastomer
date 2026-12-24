@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Compiled plugins must never be converted
+Windows/** binary
+Linux/** binary
