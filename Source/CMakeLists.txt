@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.15)
 if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Oldest supported macOS")
 endif()
-project(Elastomer VERSION 1.1.0 LANGUAGES C CXX)
+project(Elastomer VERSION 1.2.0 LANGUAGES C CXX)
 if(APPLE)
   enable_language(OBJC OBJCXX)
 endif()
@@ -26,7 +26,7 @@ set(CMAKE_CXX_FLAGS_RELEASE "-O3 -DNDEBUG")
 # ---- synthesizer: no dependency on any plugin framework -------------------------------------------------------------
 add_library(elastomer_engine STATIC
   src/core/FactoryPresets.cpp src/core/FactoryTables.cpp src/core/Fft.cpp src/core/Files.cpp src/core/Params.cpp
-  src/core/Pattern.cpp src/core/Presets.cpp src/core/UserTable.cpp src/core/WavFile.cpp src/core/Wavetable.cpp
+  src/core/Pattern.cpp src/core/Presets.cpp src/core/Sequence.cpp src/core/UserTable.cpp src/core/WavFile.cpp src/core/Wavetable.cpp
   src/dsp/Engine.cpp src/dsp/Envelope.cpp src/dsp/HalfBand.cpp src/dsp/Lfo.cpp src/dsp/Oscillator.cpp
   src/dsp/Sequencer.cpp src/dsp/Voice.cpp src/dsp/VoiceFilter.cpp
   src/dsp/effects/BellEq.cpp src/dsp/effects/Body.cpp src/dsp/effects/EffectsChain.cpp src/dsp/effects/Flanger.cpp
@@ -35,7 +35,8 @@ add_library(elastomer_engine STATIC
 
 # ---- the parts of the interface that need no graphics; also used by the tests ----------------------------------------
 add_library(elastomer_ui_model STATIC
-  src/ui/Color.cpp src/ui/Layout.cpp src/ui/Session.cpp src/ui/Settings.cpp src/ui/Theme.cpp)
+  src/ui/Color.cpp src/ui/Layout.cpp src/ui/Session.cpp src/ui/Settings.cpp src/ui/Theme.cpp
+  src/ui/UndoHistory.cpp)
 target_link_libraries(elastomer_ui_model PUBLIC elastomer_engine)
 
 foreach(library elastomer_engine elastomer_ui_model)
@@ -66,8 +67,8 @@ if(ELASTOMER_PLUGIN)
     FORCE_NATIVE_AUDIO_FALLBACK
     FILES_DSP src/plugin/ElastomerPlugin.cpp
     FILES_UI
-      src/ui/Canvas.cpp src/ui/Controls.cpp src/ui/DisplayScaling.cpp src/ui/Displays.cpp src/ui/ElastomerUI.cpp
-      src/ui/Header.cpp src/ui/Overlays.cpp src/ui/Panel.cpp src/ui/Performance.cpp src/ui/SettingsPanel.cpp
+      src/ui/Canvas.cpp src/ui/Controls.cpp src/ui/Dialog.cpp src/ui/DisplayScaling.cpp src/ui/Displays.cpp src/ui/ElastomerUI.cpp
+      src/ui/Header.cpp src/ui/Overlays.cpp src/ui/Panel.cpp src/ui/Performance.cpp src/ui/SequenceSlots.cpp src/ui/SettingsPanel.cpp
       src/ui/StepGrid.cpp src/ui/WaveView.cpp)
   target_include_directories(Elastomer PUBLIC src src/plugin)
   target_link_libraries(Elastomer PUBLIC elastomer_ui_model elastomer_engine)

@@ -39,6 +39,7 @@ enum class ParamUnit {
     DriveDb,
     ClipDb,
     VolumeDb,
+    Note,
 };
 
 /// What may change a parameter besides the knob itself.
@@ -46,6 +47,7 @@ enum ParamFlags : unsigned {
     kFixed = 0,
     kModulate = 1u << 0, ///< can be a target of LFOs, velocity and the pad
     kLock = 1u << 1,     ///< can hold a separate value on each sequencer step
+    kGlobal = 1u << 2,   ///< belongs to the instrument; everything else is part of each sequence's own sound
 };
 
 /// Parameter index. The order is part of the file format, see ParamTable.inc.
@@ -56,6 +58,17 @@ enum ParamId : int {
 #undef P
     kNumParams
 };
+
+/// True for parameters of the instrument, which all sequences share. Usable in tight loops.
+inline bool isGlobalParam(int id) {
+#define P(id, label, name, kind, min, max, def, unit, choices, flags, help)                                            \
+    (static_cast<unsigned>(flags) & kGlobal) != 0,
+    static constexpr bool kTable[] = {
+#include "ParamTable.inc"
+    };
+#undef P
+    return kTable[id];
+}
 
 struct ParamInfo {
     const char* key;   ///< stable identifier in preset files

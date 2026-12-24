@@ -28,7 +28,7 @@ Release builds use `-O3 -fno-math-errno -fno-trapping-math`. Never add `-ffast-m
 ## 2. Where things are
 
 ```
-src/core/     Data: parameters, patterns, presets, wavetables, files. No audio, no graphics.
+src/core/     Data: parameters, sequences, presets, wavetables, files. No audio, no graphics.
 src/dsp/      The synthesizer. Depends on core only.
 src/ui/       The interface. Depends on core, on dsp for previews, and on DPF for drawing.
 src/plugin/   Adapter between DPF and the engine.
@@ -49,14 +49,18 @@ The include root is `src`, so includes read `"core/Params.hpp"`. Dependencies on
 | Envelopes and pitch gestures | `dsp/Envelope.cpp` |
 | Order of processing inside a voice | `dsp/Voice.cpp` |
 | Order of the effects | `dsp/effects/EffectsChain.cpp` |
-| Notes, voice stealing, sleeping | `dsp/Engine.cpp` |
-| Sequencer timing | `dsp/Sequencer.cpp` |
+| Notes, voice stealing, latch, recording, sleeping | `dsp/Engine.cpp` |
+| Step timing and launches | `dsp/Sequencer.cpp` |
+| What a sequence stores, project and file format | `core/Sequence.cpp` |
+| What the interface and the engine share | `dsp/LiveState.hpp` |
 | Colors and schemes | `ui/Theme.cpp` |
 | Which panels appear at which window size | `ui/Layout.cpp` |
 | Contents of a panel | `ui/Panel.cpp` |
 | Knobs, selectors, buttons | `ui/Controls.cpp` |
 | Mouse, keyboard, redrawing | `ui/ElastomerUI.cpp` |
-| What an edit does, locks, Mutate | `ui/Session.cpp` |
+| What an edit does, locks, loading presets, Mutate | `ui/Session.cpp` |
+| Undo | `ui/UndoHistory.cpp` |
+| Slots and their menu | `ui/SequenceSlots.cpp` |
 | MIDI and project state | `plugin/ElastomerPlugin.cpp` |
 
 ## 3. How it works
@@ -67,13 +71,31 @@ Parameters have two scales. **Knob units** (0 to 127, -64 to 64, or an entry num
 
 `ParamTable.inc` is included several times with different `P()` macros. It produces the enum (`p_aPos`), the metadata, the tooltips and the list of modulation targets.
 
+### Sequences
+
+A `Sequence` is a name, a colour, a complete `ParamSet`, a `Pattern` of 64 steps and two drawn tables. A preset is the same thing, so `.elasto` files hold one `Sequence`. `SequenceBank` holds the 16 slots.
+
+There are three copies, each with a clear job:
+
+| Copy | Owner | Holds the truth about |
+|---|---|---|
+| `LiveState::sounds` | shared | All current sounds. Nothing else may be trusted for them |
+| `ElastomerPlugin::bank_` | control threads, behind a mutex | Steps, names, tables, for saving. Sounds are copied in by `refreshBank()` |
+| `Session::bank_` | interface | The same for editing. Sends changes as `editSequence` messages |
+
+`LiveState::current` is the sequence that plays, that knobs edit and that the interface shows. These are never different. `Engine::setParam` writes to it, so automation always lands in the sequence that is heard. Parameters flagged `kGlobal` exist once for all sequences.
+
+Storing `current` switches at once. Storing `queued` lets the audio thread switch when `Sequencer::isDue` says so. The interface notices in `Session::update` and lets go of anything being dragged.
+
+The host doesn't notice an automatic switch, so its parameter values are out of date until playback stops or the user grabs a knob. Then `Session::informHost` makes it read them again. Doing that at every switch would be expensive in some hosts.
+
 ### Audio
 
 `Engine::process` works in chunks of at most 16 samples (`kChunk`). Settings are read once per chunk, and `Ramp` interpolates levels and frequencies inside it. Voices run at twice the sample rate, and `HalfBand` brings them back down. The shared effects run at the normal rate.
 
-Per chunk: smooth the knobs, advance the sequencer, render the active voices, decimate, run the effects.
+Per chunk: smooth the knobs, switch sequences if one is due, advance the sequencer, render the active voices, decimate, run the effects.
 
-Each voice builds its own list of values for every chunk: knobs, then step locks (first voice only), then velocity, pad and mod wheel, then the LFOs in order. That is why LFO 1 can modulate LFOs 2 and 3.
+Each voice builds its own list of values for every chunk: knobs, then step locks (first voice only), then a knob being recorded, then velocity, pad and mod wheel, then the LFOs in order. That is why LFO 1 can modulate LFOs 2 and 3.
 
 The shared effects use the values of the **lead voice**, the one started last.
 
@@ -82,10 +104,11 @@ The shared effects use the values of the **lead voice**, the one started last.
 | Thread | May call |
 |---|---|
 | Audio | `noteOn`, `noteOff`, `process` and the other functions listed under "audio thread" in `Engine.hpp` |
-| Any | `setParam`, `getParam`, `setPattern`, `setUserTable`, `telemetry` |
+| Any | `setParam`, `getParam`, `setPattern`, `setUserTable`, `live` |
 
 - Parameters are relaxed atomics.
 - Patterns and tables are built on the calling thread and passed with `Handoff<T>`, which swaps pointers. The old object goes back and is deleted by a control thread.
+- Recorded notes go from the audio thread to the interface through `RecordQueue`, which has one writer and one reader.
 - The interface reads `Telemetry`, which is all relaxed atomics. It is for display only and may be a block old.
 
 ### Saving CPU
@@ -111,9 +134,12 @@ These are stored in saved projects, so breaking them damages existing work:
 2. Never change `kModulate` on an existing row. A new modulatable row may only be added at the end. Modulation target *n* means the *n*-th modulatable row.
 3. Never reorder choices. Append new ones, and raise the row's maximum.
 4. Never rename state keys (`core/StateKeys.hpp`) or change the IDs in `DistrhoPluginInfo.h`.
-5. Readers must accept damaged and older data: unknown keys are ignored, values are clamped.
+5. Keep writing the states `pattern`, `user1`, `user2` and `name`. They describe the current sequence and let older versions open newer projects. Hosts deliver states in alphabetical order, and `SequenceBank::applyState` depends on `pattern` arriving before `sequences`.
+6. Readers must accept damaged and older data: unknown keys are ignored, values are clamped.
 
 `test_core` checks rules 1 and 2 against fixed numbers. If that test fails, fix the code, not the test.
+
+**One exception so far:** the range of `seqL` grew from 16 to 64 in 1.2. Projects store plain values and are fine, but automation of Length from before 1.2 now reaches further.
 
 **Known weak spot:** the user tables have the numbers directly after the factory tables (20 and 21). A new factory table would shift them and change the sound of projects that use drawn waves. Give new tables numbers above 21 and map them, or convert old values when loading.
 
@@ -129,7 +155,7 @@ These are stored in saved projects, so breaking them damages existing work:
 
 ### Add a parameter
 
-1. Append a `P(...)` row to `ParamTable.inc`, including a tooltip of 20 to 170 characters. Its default must sound like the parameter didn't exist, or old projects change.
+1. Append a `P(...)` row to `ParamTable.inc`, including a tooltip of 20 to 170 characters. Use `kGlobal` if it belongs to the instrument rather than to a sound. Its default must sound like the parameter didn't exist, or old projects change.
 2. If it needs a new unit, add it to `ParamUnit` and `formatValue`.
 3. Use it: `values[p_yourId]` inside a voice or `EffectsChain`, normalised.
 4. Show it: `addKnob(p_yourId)` in a panel in `Panel.cpp`. Tooltip, modulation dot, locks and reset work by themselves.
@@ -139,7 +165,7 @@ These are stored in saved projects, so breaking them damages existing work:
 
 Set up the sound in the app, click **Save**, and copy the `params` and `pattern` lines from the `.elasto` file into `FactoryPresets.cpp`. Values equal to the default can be left out. Keep presets of one category together, because the menu makes a heading whenever the category changes. Update the preset count in `test_core`.
 
-Pattern text: steps are separated by `|`. A step is `trigger,note,velocity,gate,slide,rolls`, followed by `;key=value` for each lock.
+Step text: steps are separated by `|`. A step is `trigger,note,velocity,gate,slide,rolls`, followed by `;key=value` for each lock.
 
 ### Add an effect
 
@@ -167,12 +193,15 @@ Start by reproducing the problem in a test. `tests/test_dsp.cpp` has a `Rig` tha
 
 | Symptom | Likely place | How to check |
 |---|---|---|
-| Presets or menus don't take effect in one DAW | How that host echoes values. See patch 3 in section 8 | `Session::applyParams`, `hostAcceptsBulkParams` |
-| Hanging note | `Engine::followModeChanges`, `HeldNotes` | "Switching modes" test |
+| Presets or menus don't take effect in one DAW | How that host echoes values. See patches 2, 3 and 6 in section 8 | `Session::sendSequence` |
+| Hanging note | `Engine::followPlayStyle`, `Sequencer::relaunch`, `HeldNotes` | "Switching modes" and "Nothing hangs" tests |
+| A setting ends up in the wrong sequence | Something stores a value without going through `Engine::setParam` | "Automation always reaches" test |
+| A sequence starts at the wrong moment | `Sequencer::isDue`, `relaunch` | "A queued sequence takes over" test |
+| Loading a project is slow | Tables rendered without need | `ElastomerPlugin::sendToEngine` |
 | Clicks | A value that jumps between chunks | Look for a missing `Ramp` or `Memo` reset |
 | Sound cut off or late | Sleeping too early | `kLongestTail`, `quietSamples_` |
 | Silence or full-scale noise | NaN or unstable filter | The random-settings test, with sanitizers on |
-| Wrong step timing | `Sequencer::locate` | Song position test |
+| Wrong step timing | `Sequencer::follow` | Song position test |
 | Old sound returns when an effect is turned up | An early return that keeps its buffer | `EffectsChain`, the effect's `reset` |
 | Blurred window | The host scales it as a bitmap, or the drawing size differs from the window size | `DisplayScaling.cpp`, `followWindowSize` |
 | Text cut off | Panel minimum in `Layout.cpp` is too small | Try the smallest window at 160 % text |
@@ -188,11 +217,11 @@ Before a release, run:
 
 To test display scaling on Linux, start the app with `DPF_SCALE_FACTOR=1.5`.
 
-### Verified for 1.1.0, and not
+### Verified for 1.2.0, and not
 
-Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets in a small test host that copies how Live echoes values. On Mac (macOS 15, Apple Silicon, built by GitHub): all tests, pluginval 8 and Apple's auval.
+Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets, saving and reloading in a small test host that copies how Live echoes values. Projects were opened from 1.1.0 in 1.2.0 and back. On Mac (macOS 15, Apple Silicon, built by GitHub): all tests, pluginval 8 and Apple's auval.
 
-Not verified: a real Windows PC, any real DAW, and the Intel half of the Mac build. pluginval in Wine stops responding at its state restoration test. Versions 1.0.0 and 1.0.1 do the same.
+Not verified: a real Windows PC, any real DAW, and the Intel half of the Mac build. pluginval in Wine stops responding at its state restoration test. Earlier versions do the same.
 
 ## 8. Changes to DPF
 
@@ -200,9 +229,10 @@ Not verified: a real Windows PC, any real DAW, and the Intel half of the Mac bui
 
 1. **State in small pieces** (`DistrhoPluginVST3.cpp`, `DistrhoPluginCLAP.cpp`): the state reader looked one byte past its data.
 2. **Several values in one block** (`DistrhoPluginVST3.cpp`): the last value for a moment wins, not the first. Live sends its old value first when an edit begins.
-3. **Whole presets** (`DistrhoPluginVST3.cpp`): after a state message, changed parameters are noticed and the host is asked to read all values again. The interface uses this through the `params` message.
+3. **Whole presets** (`DistrhoPluginVST3.cpp`): after a state message, changed parameters are noticed and the host is asked to read all values again. The interface uses this through the `editSequence` message.
 4. **Pitch bend** (`DistrhoPluginVST3.cpp`): rests at the center, and fully up no longer wraps to fully down. Controllers 120 to 127 arriving as parameters are ignored, because they would silence notes.
 5. **Display scaling** (`DistrhoUI.cpp`, `win.c`): on Windows, the DPI of the actual window is used instead of a value for the whole process.
+6. **Values the plugin changed itself** (`DistrhoPluginVST3.cpp`): incoming values are compared with what the plugin has now, not with the last value the host sent. Otherwise a value that matches the previous sequence would be skipped.
 
 One DPF habit is handled in our code: a new interface starts with the unscaled default size. `ElastomerUI::followWindowSize` corrects that. Without it, scaled displays look blurred.
 

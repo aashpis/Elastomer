@@ -8,6 +8,7 @@
 #include "Session.hpp"
 #include "Settings.hpp"
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -31,9 +32,13 @@ struct MenuItem {
     int value = 0;
     bool heading = false;
     bool current = false;
+    std::optional<Rgb> swatch = {}; ///< shown before the text
 };
 
-enum class FileRequest { SavePreset, OpenPreset, ImportWaveA, ImportWaveB };
+enum class FileRequest { SavePreset, SaveBank, OpenPreset, ImportWaveA, ImportWaveB };
+
+/// Adds all built-in presets under their categories. The value of an item is its index.
+void appendPresets(std::vector<MenuItem>& items, const std::string& current);
 
 /// Services of the window that widgets may ask for.
 class Shell {
@@ -41,7 +46,9 @@ public:
     virtual void openMenu(const Rect& anchor, std::vector<MenuItem> items, std::function<void(int)> pick) = 0;
     virtual void showMessage(const std::string& text) = 0;
     virtual void requestFile(FileRequest request) = 0;
-    virtual void playNote(int note) = 0; ///< -1 releases the note
+    virtual void loadPreset(Sequence preset) = 0; ///< asks first if that would put existing steps at risk
+    virtual void askForName() = 0;                ///< lets the user rename the shown sequence
+    virtual void playNote(int note) = 0;          ///< -1 releases the note
     virtual void toggleSettings() = 0;
     virtual void previewColors() = 0;                     ///< shows edited colors without storing them yet
     virtual void settingsChanged() = 0;                   ///< applies and stores the settings

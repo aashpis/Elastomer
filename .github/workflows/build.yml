@@ -2,7 +2,7 @@
 name: Mac build
 on:
   push:
-    branches: [main, mac-build]
+    branches: [main, "version-*"]
     paths: ["Source/**", ".github/workflows/**"]
   workflow_dispatch:
 

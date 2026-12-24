@@ -7,9 +7,14 @@
 
 namespace elasto::statekey {
 
+/// The whole SequenceBank. The other states describe only the current sequence. They are still written so that a
+/// project opens in versions before 1.2, and read so that projects from those versions open here.
+inline constexpr const char* kSequences = "sequences";
 inline constexpr const char* kPattern = "pattern";
 inline constexpr const char* kUserTables[elasto::kUserTables] = {"user1", "user2"};
 inline constexpr const char* kPresetName = "name";
-inline constexpr const char* kAllParams = "params"; ///< a message rather than a state: sets every parameter at once
+
+/// A message from the interface rather than a state: changes parts of one sequence, see SequenceBank::applyMessage().
+inline constexpr const char* kEditSequence = "editSequence";
 
 } // namespace elasto::statekey

@@ -1,13 +1,13 @@
 /**
  * @file StepGrid.hpp
- * @brief The sixteen steps and the bars that edit the selected one.
+ * @brief The steps, their pages, and the bars that edit the selected one.
  */
 #pragma once
 #include "Widget.hpp"
 
 namespace elasto::ui {
 
-/// Note, on/off and lock tab of every step.
+/// Note, on/off and lock tab of the sixteen steps on the open page.
 class StepGrid final : public Widget {
 public:
     using Widget::Widget;
@@ -24,6 +24,10 @@ public:
     void secondaryClick(const Mouse& mouse) override;
     bool scroll(const Mouse& mouse, float amount) override;
     Tip tip(Point at) const override;
+
+    int page() const { return page_; }
+
+    void openPage(int page) { page_ = page; }
 
 private:
     enum class Part { Note, Trigger, Lock };
@@ -43,8 +47,30 @@ private:
 
     static constexpr int kShownNoteRange = 24;
 
+    int first() const { return page_ * kPageSteps; }
+
+    int page_ = 0;
     int grabbed_ = -1;
     float dragNote_ = 0;
+    Point hover_;
+};
+
+/// Chooses the page of a StepGrid.
+class PageButtons final : public Widget {
+public:
+    PageButtons(UiContext& context, StepGrid& grid) : Widget(context), grid_(grid) {}
+
+    void draw(Canvas& canvas, const DrawState& state) override;
+
+    void hover(Point at) override { hover_ = at; }
+
+    void press(const Mouse& mouse) override;
+    Tip tip(Point at) const override;
+
+private:
+    int pageAt(Point at) const;
+
+    StepGrid& grid_;
     Point hover_;
 };
 

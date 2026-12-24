@@ -8,6 +8,18 @@ constexpr float kWordmarkFrom = 860, kScopeFrom = 1010; ///< header widths from 
 
 } // namespace
 
+void appendPresets(std::vector<MenuItem>& items, const std::string& current) {
+    std::string_view category;
+    const auto& presets = factoryPresets();
+    for (size_t i = 0; i < presets.size(); ++i) {
+        if (category != presets[i].category) {
+            category = presets[i].category;
+            items.push_back({presets[i].category, 0, true});
+        }
+        items.push_back({presets[i].name, static_cast<int>(i), false, current == presets[i].name});
+    }
+}
+
 // -------------------------------------------------------------------------------------------------------------- Header
 
 Header::Header(UiContext& context) : ui_(context) {
@@ -21,7 +33,10 @@ Header::Header(UiContext& context) : ui_(context) {
         Button::Look look;
         look.icon = icon;
         look.tip = {title, "", ""};
-        return add<Button>(std::move(look), [this, direction] { ui_.session.stepPreset(direction); });
+        return add<Button>(std::move(look), [this, direction] {
+            const int index = ui_.session.presetIndex();
+            ui_.shell.loadPreset(Session::factorySequence(index < 0 ? (direction > 0 ? 0 : -1) : index + direction));
+        });
     };
     previous_ = arrow(Canvas::Icon::Left, "Previous preset", -1);
     Button::Look name;
@@ -38,10 +53,10 @@ Header::Header(UiContext& context) : ui_(context) {
                   "Changes some settings a little, at random. Click again to drift further from where you started."};
     mutate_ = add<Button>(mutate, [this] { ui_.session.mutate(); });
 
-    save_ = button("Save", "Saves the sound, its steps and your drawn waves to a file.",
+    save_ = button("Save", "Saves this sequence to a file: its sound, steps and drawn waves.",
                    [this] { ui_.shell.requestFile(FileRequest::SavePreset); });
-    open_ =
-        button("Open", "Opens a sound you saved earlier.", [this] { ui_.shell.requestFile(FileRequest::OpenPreset); });
+    open_ = button("Open", "Opens a sound or a set of sequences you saved earlier.",
+                   [this] { ui_.shell.requestFile(FileRequest::OpenPreset); });
     scope_ = add<Scope>();
     output_ = add<ValueBar>(p_out, Role::Volume, "Output");
 
@@ -61,16 +76,9 @@ Header::Header(UiContext& context) : ui_(context) {
 
 void Header::openPresetMenu() {
     std::vector<MenuItem> items;
-    const char* category = "";
-    const auto& presets = factoryPresets();
-    for (size_t i = 0; i < presets.size(); ++i) {
-        if (std::string_view(category) != presets[i].category) {
-            category = presets[i].category;
-            items.push_back({category, 0, true, false});
-        }
-        items.push_back({presets[i].name, static_cast<int>(i), false, ui_.session.presetName() == presets[i].name});
-    }
-    ui_.shell.openMenu(name_->bounds, std::move(items), [this](int index) { ui_.session.loadFactoryPreset(index); });
+    appendPresets(items, ui_.session.presetName());
+    ui_.shell.openMenu(name_->bounds, std::move(items),
+                       [this](int index) { ui_.shell.loadPreset(Session::factorySequence(index)); });
 }
 
 void Header::setBounds(const Rect& bounds) {

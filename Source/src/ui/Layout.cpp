@@ -1,5 +1,4 @@
 #include "Layout.hpp"
-#include <array>
 
 namespace elasto::ui {
 namespace {
@@ -25,40 +24,49 @@ struct Page {
 
 using Plan = std::vector<Page>;
 
-const Row kOscillators{222, {{PanelId::OscA, 420, 3}, {PanelId::Mix, 306, 1}, {PanelId::OscB, 420, 3}}};
-const Row kShapers{208, {{PanelId::Pitch, 376, 1}, {PanelId::Volume, 376, 1}, {PanelId::Filter, 376, 1}}};
-const Row kEffects{98, {{PanelId::Effects, 1130, 1}}};
-const Row kMotion{180, {{PanelId::Lfos, 470, 2}, {PanelId::Steps, 540, 3}, {PanelId::Pad, 140, 1}}};
+const Row kOscillators{210, {{PanelId::OscA, 420, 3}, {PanelId::Mix, 306, 1}, {PanelId::OscB, 420, 3}}};
+const Row kShapers{198, {{PanelId::Pitch, 376, 1}, {PanelId::Volume, 376, 1}, {PanelId::Filter, 376, 1}}};
+const Row kEffects{96, {{PanelId::Effects, 1130, 1}}};
+const Row kSequences{46, {{PanelId::Sequences, 1130, 1}}};
+const Row kNarrowSequences{104, {{PanelId::Sequences, 460, 1}}}; ///< slots in two rows, controls below them
+const Row kMotion{178, {{PanelId::Lfos, 470, 2}, {PanelId::Steps, 540, 3}, {PanelId::Pad, 140, 1}}};
+
+/// A page with a single panel.
+Page only(const char* title, PanelId id, float minWidth, float minHeight = 180) {
+    return {title, {{minHeight, {{id, minWidth, 1}}}}};
+}
 
 /// All plans, from the one that shows most to the one that needs least space.
-const std::array<Plan, 4>& plans() {
-    static const std::array<Plan, 4> list = {{
-        {{"All", {kOscillators, kShapers, kEffects, kMotion}}},
-        {{"Sound",
-          {{212, {{PanelId::OscA, 380, 1}, {PanelId::OscB, 380, 1}}},
-           {104, {{PanelId::Mix, 760, 1}}},
-           {232, {{PanelId::Pitch, 256, 1}, {PanelId::Volume, 256, 1}, {PanelId::Filter, 256, 1}}}}},
-         {"Effects and motion",
-          {{176, {{PanelId::Effects, 760, 1}}},
-           {180, {{PanelId::Lfos, 470, 3}, {PanelId::Pad, 160, 1}}},
-           {180, {{PanelId::Steps, 560, 1}}}}}},
-        {{"Oscillators", {{212, {{PanelId::OscA, 300, 3}, {PanelId::Mix, 250, 1}, {PanelId::OscB, 300, 3}}}}},
-         {"Pitch, volume, filter",
-          {{212, {{PanelId::Pitch, 256, 1}, {PanelId::Volume, 256, 1}, {PanelId::Filter, 256, 1}}}}},
-         {"Effects", {{176, {{PanelId::Effects, 760, 1}}}}},
-         {"Motion", {{180, {{PanelId::Lfos, 470, 3}, {PanelId::Pad, 150, 1}}}, {172, {{PanelId::Steps, 560, 1}}}}}},
-        {{"Osc A", {{180, {{PanelId::OscA, 300, 1}}}}},
-         {"Osc B", {{180, {{PanelId::OscB, 300, 1}}}}},
-         {"Mix", {{180, {{PanelId::Mix, 250, 1}}}}},
-         {"Pitch", {{180, {{PanelId::Pitch, 256, 1}}}}},
-         {"Volume", {{180, {{PanelId::Volume, 256, 1}}}}},
-         {"Filter", {{180, {{PanelId::Filter, 256, 1}}}}},
-         {"Effects", {{180, {{PanelId::Effects, 300, 1}}}}},
-         {"LFOs", {{180, {{PanelId::Lfos, 450, 1}}}}},
-         {"Steps", {{172, {{PanelId::Steps, 480, 1}}}}},
-         {"Pad", {{160, {{PanelId::Pad, 140, 1}}}}}},
-    }};
-    return list;
+const std::vector<Plan>& plans() {
+    static const Row kThreeShapers{212,
+                                   {{PanelId::Pitch, 256, 1}, {PanelId::Volume, 256, 1}, {PanelId::Filter, 256, 1}}};
+    static const Row kLfosAndPad{176, {{PanelId::Lfos, 470, 3}, {PanelId::Pad, 150, 1}}};
+    static const Row kSteps{172, {{PanelId::Steps, 560, 1}}};
+
+    static const Plan kEverything{{"All", {kOscillators, kShapers, kEffects, kSequences, kMotion}}};
+    static const Plan kTwoPages{
+        {"Sound",
+         {{212, {{PanelId::OscA, 380, 1}, {PanelId::OscB, 380, 1}}}, {104, {{PanelId::Mix, 760, 1}}}, kThreeShapers}},
+        {"Effects and sequences",
+         {{176, {{PanelId::Effects, 760, 1}}}, kLfosAndPad, {78, {{PanelId::Sequences, 760, 1}}}, kSteps}}};
+    static const Plan kFivePages{
+        {"Oscillators", {{212, {{PanelId::OscA, 300, 3}, {PanelId::Mix, 250, 1}, {PanelId::OscB, 300, 3}}}}},
+        {"Pitch, volume, filter", {kThreeShapers}},
+        only("Effects", PanelId::Effects, 760, 176),
+        {"Motion", {kLfosAndPad}},
+        {"Sequences", {kNarrowSequences, kSteps}}};
+    static const Plan kTenPages{only("Osc A", PanelId::OscA, 300),
+                                only("Osc B", PanelId::OscB, 300),
+                                only("Mix", PanelId::Mix, 250),
+                                only("Pitch", PanelId::Pitch, 256),
+                                only("Volume", PanelId::Volume, 256),
+                                only("Filter", PanelId::Filter, 256),
+                                only("Effects", PanelId::Effects, 300),
+                                only("LFOs", PanelId::Lfos, 450),
+                                {"Steps", {kNarrowSequences, {172, {{PanelId::Steps, 480, 1}}}}},
+                                only("Pad", PanelId::Pad, 140, 160)};
+    static const std::vector<Plan> kList{kEverything, kTwoPages, kFivePages, kTenPages};
+    return kList;
 }
 
 float minWidth(const Row& row) {

@@ -45,8 +45,11 @@ Pattern Pattern::parse(std::string_view text) {
 }
 
 std::string Pattern::toText() const {
+    int count = kSteps;
+    while (count > 0 && (*this)[count - 1].isUntouched())
+        --count;
     std::string text;
-    for (int i = 0; i < kSteps; ++i) {
+    for (int i = 0; i < count; ++i) {
         const Step& s = (*this)[i];
         if (i > 0)
             text += '|';
@@ -59,8 +62,13 @@ std::string Pattern::toText() const {
     return text;
 }
 
-bool Pattern::anyTriggers() const {
-    return std::any_of(steps_.begin(), steps_.end(), [](const Step& s) { return s.trigger; });
+int Pattern::firstTrigger() const {
+    return static_cast<int>(std::find_if(steps_.begin(), steps_.end(), [](const Step& s) { return s.trigger; }) -
+                            steps_.begin());
+}
+
+bool Pattern::isEmpty() const {
+    return std::none_of(steps_.begin(), steps_.end(), [](const Step& s) { return s.isActive(); });
 }
 
 } // namespace elasto

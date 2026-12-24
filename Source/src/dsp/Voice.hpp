@@ -27,7 +27,9 @@ struct VoiceContext {
     float pitchBend; ///< -1..1
     float modWheel;  ///< 0..1
     FreeLfoClock& clock;
-    bool isLead; ///< the most recent voice: drives the shared LFO clock and the effects
+    bool isLead;        ///< the most recent voice: drives the shared LFO clock and the effects
+    int touched;        ///< parameter held by a recording hand, stronger than any lock, or -1
+    float touchedValue; ///< normalised
 };
 
 /// How a note begins.

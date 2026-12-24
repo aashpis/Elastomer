@@ -1,13 +1,10 @@
 /**
  * @file Presets.hpp
- * @brief Factory presets, the preset text format and .elasto files.
+ * @brief Factory presets and the text form of a complete sound.
  */
 #pragma once
 #include "Params.hpp"
-#include "Pattern.hpp"
-#include "UserTable.hpp"
 #include <array>
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -49,18 +46,5 @@ const std::vector<FactoryPreset>& factoryPresets();
 
 /// Index of a factory preset by name, or -1.
 int findFactoryPreset(std::string_view name);
-
-/// Everything a preset file stores.
-struct PresetFile {
-    ParamSet params;
-    Pattern pattern;
-    std::array<UserTable, kUserTables> tables;
-
-    /// Reads a .elasto file. On failure returns nothing and explains why in `error`.
-    static std::optional<PresetFile> load(const std::string& path, std::string& error);
-    bool save(const std::string& path, std::string& error) const;
-};
-
-inline constexpr const char* kPresetExtension = ".elasto";
 
 } // namespace elasto

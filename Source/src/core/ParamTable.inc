@@ -242,20 +242,28 @@ P(yDest, "Y target", "Pad Y Dest", Integer, 0, 96, 0, Number, nullptr, kFixed,
   "A control moved by dragging the pad up and down, and by the mod wheel.")
 P(yAmt, "Y amount", "Pad Y Amount", Bipolar, -64, 64, 32, Number, nullptr, kFixed,
   "How far the pad and mod wheel move the Y target.")
-P(padX, "Pad X", "Pad X", Bipolar, -64, 64, 0, Number, nullptr, kFixed,
+P(padX, "Pad X", "Pad X", Bipolar, -64, 64, 0, Number, nullptr, kGlobal,
   "Horizontal pad position. It springs back to the centre.")
-P(padY, "Pad Y", "Pad Y", Bipolar, -64, 64, 0, Number, nullptr, kFixed,
+P(padY, "Pad Y", "Pad Y", Bipolar, -64, 64, 0, Number, nullptr, kGlobal,
   "Vertical pad position. It springs back to the centre.")
 
 // ---- Sequencer
-P(seqM, "Sequencer", "Sequencer Mode", Choice, 0, 2, 0, Number, kSequencerNames, kFixed,
-  "Off plays normally. Key runs the steps while you hold a key. Host follows the song position.")
+P(seqM, "Sequencer", "Sequencer Mode", Choice, 0, 2, 0, Number, kSequencerNames, kGlobal,
+  "Off plays normally. Key runs the steps while you hold a key. Host follows the song position. Without steps, keys always play normally.")
 P(seqR, "Rate", "Sequencer Rate", Choice, 0, 5, 3, Number, kRateNames, kFixed,
   "Length of one step, relative to the tempo.")
-P(seqL, "Length", "Sequencer Length", Integer, 1, 16, 16, Number, nullptr, kFixed,
-  "How many steps play before the pattern repeats.")
+P(seqL, "Length", "Sequencer Length", Integer, 1, 64, 16, Number, nullptr, kFixed,
+  "How many steps play before the sequence repeats, up to 64.")
 P(seqS, "Swing", "Sequencer Swing", Unipolar, 0, 127, 0, Percent, nullptr, kFixed,
   "Delays every second step for a shuffled feel.")
-P(tempo, "Tempo", "Fallback Tempo", Integer, 60, 200, 130, Number, nullptr, kFixed,
+P(tempo, "Tempo", "Fallback Tempo", Integer, 60, 200, 130, Number, nullptr, kGlobal,
   "Speed used when there is no host tempo, for example in the standalone app.")
+
+// ---- Sequences (1.2)
+P(latch, "Latch", "Sequencer Latch", Choice, 0, 1, 0, Number, kOffOnNames, kGlobal,
+  "Keeps the sequence running after you let go of the key. In Host mode it also starts by itself with the song.")
+P(root, "Root", "Sequencer Root", Integer, 0, 127, 48, Note, nullptr, kGlobal,
+  "The key a latched sequence plays from when you have not pressed one.")
+P(launch, "Launch", "Sequence Launch", Choice, 0, 4, 4, Number, kLaunchNames, kGlobal,
+  "When a sequence you click takes over from the one that is playing.")
 // clang-format on

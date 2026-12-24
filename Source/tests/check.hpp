@@ -35,6 +35,7 @@ inline void report(bool ok, const char* expression, const char* file, int line, 
 }
 
 inline int runAll() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0); // so that a test that hangs can be recognised
     for (const Test& test : tests()) {
         const int before = failures;
         test.run();

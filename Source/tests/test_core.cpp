@@ -2,7 +2,8 @@
 #include "check.hpp"
 #include "core/Files.hpp"
 #include "core/Handoff.hpp"
-#include "core/Presets.hpp"
+#include "core/Sequence.hpp"
+#include "core/StateKeys.hpp"
 #include "core/Text.hpp"
 #include "core/WavFile.hpp"
 #include <clocale>
@@ -51,9 +52,10 @@ std::string sine16(int samples) {
 } // namespace
 
 TEST("Parameter order is frozen: it is the automation index in users' projects") {
-    CHECK(kNumParams == 116);
+    CHECK(kNumParams == 119);
     CHECK(p_aWave == 0 && p_mix == 12 && p_pitch == 26 && p_atk == 39 && p_base == 47 && p_drive == 57 && p_out == 80);
     CHECK(p_l1Dest == 81 && p_l2Dest == 88 && p_l3Dest == 95 && p_vDest == 102 && p_seqM == 111 && p_tempo == 115);
+    CHECK(p_latch == 116 && p_root == 117 && p_launch == 118);
 }
 
 TEST("Modulation target numbers are frozen: they are stored in users' projects") {
@@ -261,23 +263,111 @@ TEST("WAV files: good ones load, damaged ones are refused with a reason") {
 
 TEST("Preset files keep everything, also with non-English names") {
     TemporaryFile file("elastomer t\xC3\xA9st \xE2\x99\xA5.elasto");
-    PresetFile saved;
-    saved.params.apply(factoryPresets()[5].params);
-    saved.pattern = Pattern::parse(factoryPresets().back().pattern);
-    saved.tables[1] = UserTable::fromTable(factoryTable(7));
+    auto saved = std::make_unique<Sequence>();
+    saved->sound.apply(factoryPresets()[5].params);
+    saved->steps = Pattern::parse(factoryPresets().back().pattern);
+    saved->tables[1] = UserTable::fromTable(factoryTable(7));
     std::string error;
-    CHECK(saved.save(file.path(), error));
-    const auto loaded = PresetFile::load(file.path(), error);
-    CHECK(loaded.has_value());
-    if (loaded) {
-        CHECK(loaded->params.toText() == saved.params.toText());
-        CHECK(loaded->pattern.toText() == saved.pattern.toText());
-        CHECK(loaded->tables[1].encode() == saved.tables[1].encode());
-    }
+    CHECK(saveSequence(*saved, file.path(), error));
+    const LoadedFile loaded = loadFile(file.path(), error);
+    CHECK(loaded.sequence.has_value() && !loaded.bank);
+    if (loaded.sequence)
+        CHECK(loaded.sequence->toText() == saved->toText());
     CHECK(files::baseName(file.path(), kPresetExtension) == "elastomer t\xC3\xA9st \xE2\x99\xA5");
+
+    // as written by version 1.0
+    CHECK(files::write(file.path(), "ELASTOMER1\nparams=aPos=12;\npattern=1,3|0,0;vol=50\nuser1=damaged\nuser2=\n"));
+    const LoadedFile old = loadFile(file.path(), error);
+    CHECK(old.sequence && old.sequence->sound[p_aPos] == 12 && old.sequence->steps[0].note == 3);
+    CHECK(old.sequence && old.sequence->steps[1].locks.has(p_vol) && old.sequence->tables[0].isPlain());
+
     CHECK(files::write(file.path(), "something else"));
-    CHECK(!PresetFile::load(file.path(), error) && !error.empty());
-    CHECK(!saved.save("/nowhere/at/all.elasto", error) && !error.empty());
+    const LoadedFile wrong = loadFile(file.path(), error);
+    CHECK(!wrong.sequence && !wrong.bank && !error.empty());
+    CHECK(!saveSequence(*saved, "/nowhere/at/all.elasto", error) && !error.empty());
+}
+
+TEST("A bank survives being written and read, with every slot in its place") {
+    TemporaryFile file("elastomer_bank.elastoset");
+    auto bank = std::make_unique<SequenceBank>();
+    for (int slot : {2, 7, 15}) {
+        Sequence& s = (*bank)[slot];
+        s.used = true;
+        s.name = "Number " + std::to_string(slot);
+        s.color = slot % kSequenceColors;
+        s.sound[p_aPos] = static_cast<float>(slot);
+        s.steps[63].trigger = true;
+        s.steps[63].locks.set(p_aWave, 0.5f);
+    }
+    (*bank)[7].tables[0] = UserTable::fromTable(factoryTable(3));
+    bank->select(7);
+    std::string error;
+    CHECK(saveBank(*bank, file.path(), error));
+    const LoadedFile loaded = loadFile(file.path(), error);
+    CHECK(loaded.bank != nullptr);
+    if (loaded.bank) {
+        CHECK(loaded.bank->toText() == bank->toText());
+        CHECK(loaded.bank->current() == 7 && loaded.bank->usedCount() == 4 && loaded.bank->firstEmpty() == 1);
+        CHECK((*loaded.bank)[15].name == "Number 15" && (*loaded.bank)[15].steps[63].locks.has(p_aWave));
+    }
+}
+
+TEST("Damaged banks are refused or repaired, never half loaded") {
+    auto bank = std::make_unique<SequenceBank>();
+    (*bank)[0].name = "Mine";
+    for (const char* bad : {"", "rubbish", "current=3\n", "slot=99\nname=x\n", "slot=-1\n", "current=2\nslot=abc\n"}) {
+        const bool accepted = bank->parse(bad);
+        if (accepted) // "abc" reads as slot 0
+            CHECK(bank->usedCount() == 1 && (*bank)[bank->current()].used);
+        else
+            CHECK((*bank)[0].name == "Mine");
+    }
+    CHECK(bank->parse("current=9\nslot=4\nname=Four\nsomething=new\npattern=1\n")); // current points to an empty slot
+    CHECK(bank->current() == 4 && (*bank)[4].name == "Four" && (*bank)[4].steps[0].trigger);
+    CHECK(Sequence::cleanName("  two\nlines\xFF\xFE  ") == "two lines");
+    CHECK(Sequence::cleanName(std::string(40, 'x')).size() == 32);
+    CHECK(Sequence::cleanName(std::string(31, 'x') + "\xC3\xA9") == std::string(31, 'x')); // no half characters
+}
+
+TEST("Projects from before 1.2 become a single sequence, and newer ones still open there") {
+    auto bank = std::make_unique<SequenceBank>();
+    bank->select(3);
+    // The order in which hosts deliver the states: alphabetical.
+    bank->applyState("name", "Old sound");
+    bank->applyState("pattern", "1,5|0|1");
+    bank->applyState("user1", UserTable::fromTable(factoryTable(2)).encode());
+    CHECK(bank->usedCount() == 1 && bank->current() == 0 && (*bank)[0].name == "Old sound");
+    CHECK((*bank)[0].steps[0].note == 5 && (*bank)[0].steps[2].trigger && (*bank)[0].tables[0].frames() == 16);
+
+    auto now = std::make_unique<SequenceBank>();
+    (*now)[6].steps[1].trigger = true;
+    (*now)[6].name = "Six";
+    now->select(6);
+    for (const char* key : {statekey::kPresetName, statekey::kPattern, statekey::kSequences, statekey::kUserTables[0],
+                            statekey::kUserTables[1]})
+        bank->applyState(key, now->stateValue(key));
+    CHECK(bank->toText() == now->toText());
+    CHECK(Pattern::parse(now->stateValue("pattern"))[1].trigger); // what an older version would play
+    bank->applyState(statekey::kSequences, "");
+    CHECK(bank->toText() == now->toText());
+}
+
+TEST("Edit messages change only what they mention") {
+    auto sender = std::make_unique<SequenceBank>(), receiver = std::make_unique<SequenceBank>();
+    (*sender)[5].used = true;
+    (*sender)[5].name = "Five";
+    (*sender)[5].sound[p_aPos] = 40;
+    auto change = receiver->applyMessage(sender->message(5, Sequence::kName | Sequence::kSound));
+    CHECK(change.slot == 5 && change.parts == (Sequence::kName | Sequence::kSound) && !change.selects);
+    CHECK((*receiver)[5].used && (*receiver)[5].name == "Five" && receiver->current() == 0);
+    (*sender)[5].name = "Other";
+    change = receiver->applyMessage(sender->message(5, Sequence::kColor, true));
+    CHECK(change.selects && receiver->current() == 5 && (*receiver)[5].name == "Five" &&
+          (*receiver)[5].sound[p_aPos] == 40);
+    CHECK(receiver->applyMessage(SequenceBank::removalMessage(5)).slot == -1); // it is playing
+    CHECK(receiver->applyMessage(SequenceBank::removalMessage(0)).removed && !(*receiver)[0].used);
+    for (const char* bad : {"", "slot=77\n", "remove=1\n", "name=x\n"})
+        CHECK(receiver->applyMessage(bad).slot == -1);
 }
 
 TEST("Handoff delivers the newest object and frees every other one") {

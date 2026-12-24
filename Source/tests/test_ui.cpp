@@ -13,20 +13,32 @@ namespace {
 
 /// Records what a Session tells the host.
 struct FakeHost final : HostLink {
-    bool bulk = false;
     int begins = 0, ends = 0;
     std::map<int, float> params;
     std::map<std::string, std::string> states;
+    LiveState live;    ///< what the engine would share
+    SequenceBank bank; ///< what the plugin would save
 
     void hostBeginEdit(int) override { ++begins; }
 
-    void hostSetParam(int param, float value) override { params[param] = value; }
+    void hostSetParam(int param, float value) override {
+        params[param] = value;
+        live.sounds.set(live.current, param, toNorm(param, sanitise(param, value)));
+    }
 
     void hostEndEdit(int) override { ++ends; }
 
-    void hostSetState(const char* key, const std::string& value) override { states[key] = value; }
-
-    bool hostAcceptsBulkParams() const override { return bulk; }
+    void hostSetState(const char* key, const std::string& value) override {
+        states[key] = value;
+        if (std::string(key) != statekey::kEditSequence)
+            return;
+        bank.select(live.current);
+        const auto change = bank.applyMessage(value);
+        if ((change.parts & Sequence::kSound) != 0)
+            live.sounds.load(change.slot, bank[change.slot].sound);
+        if (change.selects)
+            live.select(change.slot);
+    }
 };
 
 bool overlap(const Rect& a, const Rect& b) {
@@ -125,7 +137,7 @@ TEST("Settings survive being written, and damage is repaired") {
 
 TEST("Turning a knob reaches the host as one complete edit") {
     FakeHost host;
-    Session session(host, nullptr);
+    Session session(host, &host.live);
     session.set(p_aPos, 64);
     CHECK(host.begins == 1 && host.ends == 1 && host.params[p_aPos] == 64 && session.value(p_aPos) == 64);
     session.set(p_bSemi, 6.6f);
@@ -136,55 +148,199 @@ TEST("Turning a knob reaches the host as one complete edit") {
 
 TEST("While a step is selected, edits become locks and leave the knob alone") {
     FakeHost host;
-    Session session(host, nullptr);
+    Session session(host, &host.live);
     session.selectStep(3);
     session.set(p_aPos, 100);
     CHECK(host.params.empty() && host.begins == 0 && session.knob(p_aPos) == 0 && session.isLocked(p_aPos));
     CHECK_NEAR(session.value(p_aPos), 100, 0.01);
-    session.set(p_out, 50); // cannot be locked, so it changes the knob
-    CHECK(host.params[p_out] == 50);
-    session.flush(10);
-    CHECK(Pattern::parse(host.states["pattern"])[3].locks.has(p_aPos));
+    session.set(p_vSens, 50); // cannot be locked, so it changes the knob
+    CHECK(host.params[p_vSens] == 50);
+    session.update(10);
+    CHECK(host.bank[0].steps[3].locks.has(p_aPos));
     session.clearLockOrReset(p_aPos);
     CHECK(!session.isLocked(p_aPos));
     session.selectStep(-1);
     CHECK(!session.hasLockAnywhere(p_aPos));
 }
 
-TEST("Presets arrive in one message where the host needs that, otherwise as single edits") {
-    for (bool bulk : {false, true}) {
-        FakeHost host;
-        host.bulk = bulk;
-        Session session(host, nullptr);
-        session.loadFactoryPreset(findFactoryPreset("Latex Bass"));
-        CHECK(session.presetName() == "Latex Bass" && host.states["name"] == "Latex Bass");
-        CHECK(host.params.empty() == bulk && (host.states.count("params") == 1) == bulk && host.begins == host.ends);
-        ParamSet expected, received;
-        expected.apply(factoryPresets()[static_cast<size_t>(findFactoryPreset("Latex Bass"))].params);
-        if (bulk)
-            received.apply(host.states["params"]);
-        else
-            for (const auto& [param, value] : host.params)
-                received[param] = value;
-        for (int p = 0; p < kNumParams; ++p)
-            if (p != p_tempo)
-                CHECK_NEAR(received[p], expected[p], 0.001);
+TEST("A preset arrives in one message, complete, and leaves the tempo alone") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.set(p_tempo, 90);
+    host.params.clear();
+    const int index = findFactoryPreset("Latex Bass");
+    session.loadAgain(Session::factorySequence(index));
+    CHECK(session.presetName() == "Latex Bass" && host.bank[0].name == "Latex Bass" && session.presetIndex() == index);
+    CHECK(host.params.empty());
+    ParamSet expected;
+    expected.apply(factoryPresets()[static_cast<size_t>(index)].params);
+    for (int p = 0; p < kNumParams; ++p) {
+        CHECK_NEAR(session.knob(p), p == p_tempo ? 90 : expected[p], 0.001);
+        CHECK_NEAR(fromNorm(p, host.live.sounds.get(0, p)), session.knob(p), 0.001);
     }
 }
 
-TEST("The preset arrows go round in both directions") {
+TEST("Existing steps are only put at risk after a question, and browsing asks once") {
     FakeHost host;
-    Session session(host, nullptr);
-    session.stepPreset(-1);
-    CHECK(session.presetName() == factoryPresets().back().name);
-    session.stepPreset(1);
-    CHECK(session.presetName() == factoryPresets().front().name);
+    Session session(host, &host.live);
+    CHECK(!session.mustAskBeforeLoading());
+    session.loadAgain(Session::factorySequence(3));
+    CHECK(!session.mustAskBeforeLoading());
+    session.beginGesture();
+    session.editStep(2).trigger = true;
+    CHECK(session.mustAskBeforeLoading());
+
+    session.load(Session::factorySequence(5), LoadInto::NewSlot);
+    CHECK(session.shown() == 1 && session.bank()[0].steps[2].trigger && session.bank()[1].steps.isEmpty());
+    CHECK(!session.mustAskBeforeLoading());
+    session.loadAgain(Session::factorySequence(findFactoryPreset("One Voice Kit"))); // the next one takes the same slot
+    CHECK(session.shown() == 1 && session.bank().usedCount() == 2 && !session.mustAskBeforeLoading());
+    CHECK(session.knob(p_seqM) == 1); // its steps can be heard
+    session.set(p_aPos, 99);
+    CHECK(session.mustAskBeforeLoading()); // now it is the user's own
+
+    session.launch(0);
+    CHECK(session.shown() == 0 && session.mustAskBeforeLoading());
+    const float length = session.knob(p_seqL);
+    session.load(Session::factorySequence(findFactoryPreset("One Voice Kit")), LoadInto::KeepSteps);
+    CHECK(session.pattern()[2].trigger && !session.pattern()[0].trigger && session.knob(p_seqL) == length);
+    CHECK(!session.mustAskBeforeLoading());
+}
+
+TEST("Every sequence keeps its own sound") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.set(p_aPos, 10);
+    session.addSequence(4);
+    CHECK(session.shown() == 4 && session.knob(p_aPos) == 10); // starts with the sound it was made from
+    session.set(p_aPos, 70);
+    session.set(p_tempo, 77);
+    session.launch(0);
+    CHECK(session.knob(p_aPos) == 10 && session.knob(p_tempo) == 77); // the tempo is shared
+    session.launch(4);
+    CHECK(session.knob(p_aPos) == 70);
+    session.copySoundToAll();
+    session.launch(0);
+    CHECK(session.knob(p_aPos) == 70);
+}
+
+TEST("The interface follows the engine to another sequence, and tells the host once playback stops") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.addSequence(1);
+    session.set(p_aPos, 33);
+    session.launch(0);
+    session.selectStep(3);
+    host.live.telemetry.running = true;
+    session.launch(1);
+    CHECK(session.shown() == 0 && session.queued() == 1); // waits for its turn
+    CHECK(!session.update(1));
+    host.live.select(1); // the engine: now
+    host.states.clear();
+    CHECK(session.update(2));
+    CHECK(session.shown() == 1 && session.knob(p_aPos) == 33 && session.selectedStep() == -1);
+    CHECK(host.states.empty());
+    host.live.telemetry.running = false;
+    session.update(3);
+    CHECK(host.states.count(statekey::kEditSequence) == 1);
+}
+
+TEST("Undo and redo bring back sounds, steps, new and deleted sequences") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.beginGesture();
+    session.set(p_aPos, 50);
+    session.beginGesture();
+    session.editStep(1).trigger = true;
+    session.editStep(2).trigger = true; // the same drag
+    session.beginGesture();
+    session.addSequence(1);
+    session.beginGesture();
+    session.launch(0);
+    session.removeSequence(1);
+    CHECK(!session.bank()[1].used && !host.bank[1].used);
+
+    session.undo();
+    CHECK(session.bank()[1].used && host.bank[1].used);
+    session.undo();
+    CHECK(!session.bank()[1].used && !host.bank[1].used && session.shown() == 0 && session.pattern()[2].trigger);
+    session.undo();
+    CHECK(session.pattern().isEmpty() && host.bank[0].steps.isEmpty() && session.knob(p_aPos) == 50);
+    session.undo();
+    CHECK(session.knob(p_aPos) == 0 && !session.canUndo());
+    CHECK_NEAR(fromNorm(p_aPos, host.live.sounds.get(0, p_aPos)), 0, 0.001);
+    for (int i = 0; i < 4; ++i)
+        session.redo();
+    CHECK(!session.canRedo() && session.knob(p_aPos) == 50 && session.pattern()[1].trigger && !session.bank()[1].used);
+    session.redo();
+    session.undo();
+    session.beginGesture();
+    session.set(p_vol, 90);
+    CHECK(!session.canRedo());
+}
+
+TEST("Recording turns keys into steps and knob moves into locks") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.setRecording(true);
+    CHECK(session.knob(p_seqM) == 1);
+    host.live.recorded.push({0, 5, 7, 101, 0});
+    host.live.recorded.push({0, 5, 0, 0, 80});
+    session.update(1);
+    CHECK(session.pattern()[5].trigger && session.pattern()[5].note == 7 && session.pattern()[5].velocity == 101);
+    CHECK(session.pattern()[5].gate == 80);
+
+    host.live.telemetry.running = true;
+    host.live.telemetry.step = 6;
+    session.beginGesture();
+    session.beginEdit(p_base);
+    session.edit(p_base, 64);
+    CHECK(host.live.touched == p_base && session.knob(p_base) == paramInfo(p_base).def);
+    host.live.telemetry.step = 7; // the knob is held into the next step
+    session.update(2);
+    session.endEdit(p_base);
+    host.live.telemetry.step = 8;
+    session.update(3);
+    CHECK(session.pattern()[6].locks.has(p_base) && session.pattern()[7].locks.has(p_base));
+    CHECK(!session.pattern()[8].locks.has(p_base) && host.live.touched == LiveState::kNone);
+    session.setRecording(false);
+    CHECK(host.bank[0].steps[7].locks.has(p_base));
+}
+
+TEST("Step tools: whole sounds, copies and longer sequences") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.lockWholeSound(4, Session::factorySequence(findFactoryPreset("Pressure Kick")).sound);
+    session.selectStep(4);
+    CHECK(session.isLocked(p_aWave) && session.isLocked(p_rMix) && session.isLocked(p_l1Dest));
+    session.selectStep(-1);
+    session.copyStep(4);
+    session.pasteStep(9);
+    CHECK(session.pattern()[9].locks.count() == session.pattern()[4].locks.count());
+    session.doubleLength();
+    CHECK(session.length() == 32 && session.pattern()[25].locks.count() > 50 &&
+          session.pattern()[40].locks.count() == 0);
+    session.doubleLength();
+    session.doubleLength();
+    CHECK(session.length() == 64);
+}
+
+TEST("A full bank refuses further sequences instead of overwriting one") {
+    FakeHost host;
+    Session session(host, &host.live);
+    for (int slot = 1; slot < kSequences; ++slot)
+        session.addSequence(slot);
+    CHECK(session.duplicateSequence() == -1 && session.bank().usedCount() == kSequences);
+    session.loadOver(Session::factorySequence(4), 9);
+    CHECK(session.shown() == 9 && session.presetName() == factoryPresets()[4].name);
+    session.removeSequence(9);
+    CHECK(session.bank()[9].used); // the shown one stays
 }
 
 TEST("Mutate changes the sound but not loudness, tuning or the pattern") {
     FakeHost host;
-    Session session(host, nullptr);
-    session.loadFactoryPreset(3);
+    Session session(host, &host.live);
+    session.loadAgain(Session::factorySequence(3));
     ParamSet before;
     for (int p = 0; p < kNumParams; ++p)
         before[p] = session.knob(p);
@@ -201,20 +357,23 @@ TEST("Mutate changes the sound but not loudness, tuning or the pattern") {
 
 TEST("Drawing on a factory table works on a copy") {
     FakeHost host;
-    Session session(host, nullptr);
+    Session session(host, &host.live);
     session.set(p_aWave, 4);
     const unsigned before = session.tableRevision(kFactoryTables);
     CHECK(session.makeEditable(0) && session.value(p_aWave) == kFactoryTables);
     CHECK(session.tableRevision(kFactoryTables) != before && session.userTable(0).frames() == 16);
     CHECK(!session.makeEditable(0));
-    session.flush(10);
-    CHECK(UserTable::decode(host.states["user1"]).has_value());
-    CHECK(host.states.count("user2") == 0);
+    session.update(10);
+    CHECK(host.bank[0].tables[0].frames() == 16 && host.bank[0].tables[1].isPlain());
+    session.addSequence(1);
+    session.editTable(0, [](UserTable& t) { t = UserTable(); });
+    session.launch(0);
+    CHECK(session.userTable(0).frames() == 16); // drawn waves belong to their sequence
 }
 
 TEST("Projects without the newer data still open") {
     FakeHost host;
-    Session session(host, nullptr);
+    Session session(host, &host.live);
     session.hostChangedState("pattern", "");
     session.hostChangedState("user1", "");
     session.hostChangedState("user1", "damaged");

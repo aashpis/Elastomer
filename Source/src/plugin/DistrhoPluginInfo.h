@@ -22,7 +22,8 @@
 #define DISTRHO_PLUGIN_WANT_MIDI_INPUT 1
 #define DISTRHO_PLUGIN_WANT_TIMEPOS 1
 #define DISTRHO_PLUGIN_WANT_STATE 1
-#define DISTRHO_PLUGIN_WANT_DIRECT_ACCESS 1 // the interface reads Engine::telemetry() for its graphs
+#define DISTRHO_PLUGIN_WANT_FULL_STATE 1 // the engine knows the current sounds, so the host asks for them when saving
+#define DISTRHO_PLUGIN_WANT_DIRECT_ACCESS 1 // the interface shares Engine::live()
 
 #define DISTRHO_UI_USE_NANOVG 1
 #define DISTRHO_UI_FILE_BROWSER 1

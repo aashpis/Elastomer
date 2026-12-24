@@ -8,8 +8,8 @@
 #pragma once
 #include "HalfBand.hpp"
 #include "HeldNotes.hpp"
+#include "LiveState.hpp"
 #include "Sequencer.hpp"
-#include "Telemetry.hpp"
 #include "Voice.hpp"
 #include "core/Handoff.hpp"
 #include "effects/EffectsChain.hpp"
@@ -34,15 +34,22 @@ public:
     void reset();
 
     // ---- any thread
-    /// Sets a parameter in knob units. Out-of-range values are clamped.
+    /// Sets a parameter of the current sequence, or a global one, in knob units. Out-of-range values are clamped.
     void setParam(int id, float value);
     float getParam(int id) const;
 
-    void setPattern(std::unique_ptr<Pattern> pattern) { patternBox_.publish(std::move(pattern)); }
+    /// Gives a sequence new steps.
+    void setPattern(int slot, std::unique_ptr<Pattern> pattern);
 
-    void setUserTable(int slot, std::unique_ptr<Wavetable> table);
+    /// Gives a sequence a drawn table for oscillator A (0) or B (1). Null brings back the plain wave.
+    void setUserTable(int slot, int oscillator, std::unique_ptr<Wavetable> table);
 
-    const Telemetry& telemetry() const { return telemetry_; }
+    /// Sounds, sequence selection, recording and display data.
+    LiveState& live() { return live_; }
+
+    const LiveState& live() const { return live_; }
+
+    const Telemetry& telemetry() const { return live_.telemetry; }
 
     // ---- audio thread
     void noteOn(int note, int velocity);
@@ -60,13 +67,39 @@ public:
 private:
     enum class VoiceMode { Mono, Legato, Poly };
 
-    // Sequencer::Listener
-    void sequencerNote(const Step& step) override;
+    /// What one sequence needs apart from its sound. Owned by the audio thread.
+    struct Slot {
+        std::unique_ptr<Pattern> pattern; ///< null for no steps
+        std::array<std::unique_ptr<Wavetable>, kUserTables> tables;
+    };
 
-    void sequencerRelease() override { voices_[0].release(); }
+    struct SlotBoxes {
+        Handoff<Pattern> pattern;
+        std::array<Handoff<Wavetable>, kUserTables> tables;
+    };
+
+    // Sequencer::Listener
+    void sequencerNote(const Step& step, int index) override;
+    void sequencerRelease() override;
 
     void collectPublished();
-    void followModeChanges();
+
+    /// Switches to the current sequence if another one played so far.
+    void followSelection();
+
+    /// Makes sure that nothing hangs when keys start or stop running the sequencer.
+    void followPlayStyle();
+
+    /// Starts and stops a latched sequence with the song.
+    void followSong(const Transport& transport);
+    void runSequencer(int samples, const Transport& transport);
+    Sequencer::Settings sequencerSettings() const;
+    void stopSequencer();
+
+    void directNoteOn(int note, int velocity, bool first);
+    void directNoteOff(int note);
+    void recordNoteOn(int note, int velocity);
+    void recordNoteOff(int note);
     void updateKnobs(int samples);
     void renderChunk(const StereoChunk& out, const Transport& transport);
     void sleep(const StereoChunk& out);
@@ -81,26 +114,40 @@ private:
     int currentChoice(int id) const;
     const LockRow* activeLocks() const;
 
+    const Pattern& pattern() const { return *slots_[static_cast<size_t>(playing_)].pattern; }
+
     SequencerMode sequencerMode() const { return static_cast<SequencerMode>(targetChoice(p_seqM)); }
+
+    /// True if keys run the sequencer. Otherwise they play notes, also while a sequence without notes runs.
+    bool isStepped() const { return sequencerMode() != SequencerMode::Off && (hasNotes() || isRecording()); }
+
+    bool hasNotes() const { return firstTrigger_ < targetChoice(p_seqL); } ///< of the playing sequence
+
+    /// True if the sequencer keeps running without a key.
+    bool isLatched() const { return targetChoice(p_latch) != 0 || isRecording(); }
+
+    bool isRecording() const { return live_.recording.load(std::memory_order_relaxed); }
+
+    /// The note that a step without transposition plays.
+    int rootNote() const;
 
     VoiceMode voiceMode() const { return static_cast<VoiceMode>(targetChoice(p_voice)); }
 
     int targetChoice(int id) const { return stepIndex(id, target(id)); }
 
-    float target(int id) const { return targets_[static_cast<size_t>(id)].load(std::memory_order_relaxed); }
+    /// What a knob of the playing sequence says, normalised.
+    float target(int id) const { return live_.sounds.get(playing_, id); }
 
     VoiceContext contextFor(int voice);
 
     // parameters
-    std::array<std::atomic<float>, kNumParams> targets_; ///< what the knobs say, normalised
-    ParamValues knobs_{};                                ///< the same, smoothed
+    LiveState live_;
+    ParamValues knobs_{}; ///< what the knobs say, smoothed
     bool knobsSettled_ = false;
 
     // data shared with control threads
-    std::unique_ptr<Pattern> pattern_ = std::make_unique<Pattern>();
-    std::array<std::unique_ptr<Wavetable>, kUserTables> userTables_;
-    Handoff<Pattern> patternBox_;
-    std::array<Handoff<Wavetable>, kUserTables> tableBoxes_;
+    std::array<Slot, kSequences> slots_;
+    std::array<SlotBoxes, kSequences> boxes_;
     TableSet tables_{};
 
     // playing
@@ -108,7 +155,15 @@ private:
     HeldNotes held_;
     Sequencer sequencer_;
     FreeLfoClock lfoClock_;
-    SequencerMode lastSequencerMode_ = SequencerMode::Off;
+    int playing_ = 0;           ///< the sequence that sounds; follows LiveState::current
+    int firstTrigger_ = kSteps; ///< of the playing sequence; kSteps if it has none
+    bool wasStepped_ = false, songWasPlaying_ = false;
+    int lastKey_ = -1;     ///< root for a latched sequence, or -1 for the Root parameter
+    int recordedKey_ = -1; ///< key being recorded
+    Sequencer::Place recordedAt_;
+    double recordedSince_ = 0; ///< seconds
+    bool rootChosen_ = false;  ///< by the first note of this recording
+    int skippedStep_ = -1;     ///< recorded ahead of time, so it has been heard already
     VoiceMode lastVoiceMode_ = VoiceMode::Mono;
     int lead_ = 0; ///< the voice started last; its modulation also drives the effects
     int lastVelocity_ = 100;
@@ -121,7 +176,6 @@ private:
     int quietSamples_ = 0; ///< since the output was last audible; enough of them put the engine to sleep
     float peakLeft_ = 0, peakRight_ = 0;
     int scopeHead_ = 0, silentScopeSamples_ = 0;
-    Telemetry telemetry_;
 };
 
 } // namespace elasto

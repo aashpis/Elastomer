@@ -1,6 +1,7 @@
 #include "Panel.hpp"
 #include "Displays.hpp"
 #include "Performance.hpp"
+#include "SequenceSlots.hpp"
 #include "StepGrid.hpp"
 #include "WaveView.hpp"
 #include "dsp/Lfo.hpp"
@@ -416,14 +417,8 @@ public:
     explicit StepsPanel(UiContext& context) : Panel(context, "", Role::Modulation) {
         settings_ = {add<Selector>(p_seqM, role_), add<Selector>(p_seqR, role_), add<ValueBar>(p_seqL, role_, "Length"),
                      add<ValueBar>(p_seqS, role_, "Swing"), add<ValueBar>(p_tempo, role_, "BPM")};
-        Button::Look clear;
-        clear.text = "Clear";
-        clear.tip = {"Clear", "", "Removes all notes and locks."};
-        settings_.push_back(add<Button>(clear, [this] {
-            ui_.session.clearPattern();
-            ui_.shell.showMessage("Pattern cleared");
-        }));
         grid_ = add<StepGrid>();
+        settings_.push_back(add<PageButtons>(*grid_));
         for (StepBar::Field field :
              {StepBar::Field::Note, StepBar::Field::Velocity, StepBar::Field::Gate, StepBar::Field::Rolls})
             details_.push_back(add<StepBar>(field));
@@ -446,6 +441,14 @@ public:
         unlock.tip = {"Clear locks", "", "Removes every lock of this step. Its note stays."};
         details_.push_back(
             add<Button>(unlock, [this] { ui_.session.editStep(ui_.session.selectedStep()).locks.clear(); }));
+        Button::Look sound;
+        sound.text = "Sound...";
+        sound.enabled = selected;
+        sound.tip = {
+            "Step sound", "",
+            "Gives this step a complete sound of its own: a preset, or everything as it is now. Also copies steps."};
+        sound_ = add<Button>(sound, [this] { openSoundMenu(); });
+        details_.push_back(sound_);
         Button::Look done;
         done.text = "Done";
         done.role = Role::Locks;
@@ -459,13 +462,44 @@ public:
         const Theme& theme = canvas.theme();
         const int step = ui_.session.selectedStep();
         const float y = bounds_.y + kPaddingTop + kTitleHeight / 2;
-        const std::string title = step < 0 ? "Steps" : "Step " + std::to_string(step + 1);
-        canvas.text(bounds_.x + kPadding, y, title, {Font::Bold, kTitleSize, theme.role(role_)});
-        if (step >= 0)
-            canvas.outline(bounds_, 10, theme.role(Role::Locks), 2);
+        const bool recording = ui_.session.isRecording();
+        const std::string title = recording ? "Record" : step < 0 ? "Steps" : "Step " + std::to_string(step + 1);
+        canvas.text(bounds_.x + kPadding, y, title,
+                    {Font::Bold, kTitleSize, recording ? theme.danger : theme.role(role_)});
+        if (step >= 0 || recording)
+            canvas.outline(bounds_, 10, recording ? theme.danger : theme.role(Role::Locks), 2);
     }
 
 private:
+    void openSoundMenu() {
+        enum Choice { CopyStep = -4, PasteStep, LockAll };
+
+        std::vector<MenuItem> items{
+            {"This step", 0, true}, {"Lock everything as it is", LockAll}, {"Copy step", CopyStep}};
+        if (ui_.session.canPasteStep())
+            items.push_back({"Paste step", PasteStep});
+        appendPresets(items, {});
+        ui_.shell.openMenu(sound_->bounds, std::move(items), [this](int choice) {
+            Session& session = ui_.session;
+            const int step = session.selectedStep();
+            if (step < 0)
+                return;
+            if (choice == CopyStep)
+                return session.copyStep(step);
+            if (choice == PasteStep)
+                return session.pasteStep(step);
+            ParamSet sound;
+            if (choice == LockAll)
+                for (int p = 0; p < kNumParams; ++p)
+                    sound[p] = session.value(p);
+            else
+                sound = Session::factorySequence(choice).sound;
+            session.lockWholeSound(step, sound);
+            session.editStep(step).trigger = true;
+            ui_.shell.showMessage("Step " + std::to_string(step + 1) + " has its own sound now");
+        });
+    }
+
     void layout(Rect area) override {
         Rect title = area.takeTop(kTitleHeight, kSpacing);
         title.takeLeft(kTitleWidth);
@@ -482,6 +516,99 @@ private:
     static constexpr float kTitleWidth = 56;
     std::vector<Widget*> settings_, details_;
     StepGrid* grid_;
+    Widget* sound_;
+};
+
+// ----------------------------------------------------------------------------------------------------------- sequences
+
+/// The slots, and how they are played and edited. Everything in one line if there is room.
+class SequencesPanel final : public Panel {
+public:
+    explicit SequencesPanel(UiContext& context) : Panel(context, "", Role::Modulation) {
+        slots_ = add<SequenceSlots>();
+        controls_.push_back({add<Selector>(p_launch, role_), 104});
+
+        Button::Look latch;
+        latch.text = "Latch";
+        latch.role = Role::Modulation;
+        latch.active = [this] { return ui_.session.knob(p_latch) > 0.5f; };
+        latch.tip = {"Latch", "", paramInfo(p_latch).help};
+        controls_.push_back({add<Button>(latch,
+                                         [this] {
+                                             const bool on = ui_.session.knob(p_latch) < 0.5f;
+                                             ui_.session.set(p_latch, on ? 1.0f : 0.0f);
+                                             if (on && ui_.session.knob(p_seqM) < 0.5f)
+                                                 ui_.session.turnSequencerOn();
+                                         }),
+                             50});
+        controls_.push_back({add<ValueBar>(p_root, role_, "Root"), 78});
+
+        Button::Look record;
+        record.icon = Canvas::Icon::Record;
+        record.role = Role::Pitch;
+        record.active = [this] { return ui_.session.isRecording(); };
+        record.tip = {"Record", "",
+                      "Play keys and turn knobs: notes become steps and knob moves become locks. Click again to stop."};
+        controls_.push_back({add<Button>(record,
+                                         [this] {
+                                             const bool on = !ui_.session.isRecording();
+                                             ui_.session.setRecording(on);
+                                             if (on)
+                                                 ui_.shell.showMessage(ui_.session.isRunning()
+                                                                           ? "Recording"
+                                                                           : "Recording starts with the first key");
+                                         }),
+                             34});
+
+        const auto button = [this](Canvas::Icon icon, Tip tip, std::function<bool()> enabled,
+                                   std::function<void()> action) {
+            Button::Look look;
+            look.icon = icon;
+            look.tip = std::move(tip);
+            look.enabled = std::move(enabled);
+            controls_.push_back({add<Button>(std::move(look), std::move(action)), 30});
+        };
+        button(
+            Canvas::Icon::Undo, {"Undo", "", "Takes back the last change to a sequence, its sound or its steps."},
+            [this] { return ui_.session.canUndo(); }, [this] { ui_.session.undo(); });
+        button(
+            Canvas::Icon::Redo, {"Redo", "", "Repeats what Undo took back."}, [this] { return ui_.session.canRedo(); },
+            [this] { ui_.session.redo(); });
+        button(Canvas::Icon::More, {"More", "", "Rename, copy, color, clear or save this sequence."}, {},
+               [this] { openSequenceMenu(ui_, controls_.back().widget->bounds); });
+    }
+
+    void drawFrame(Canvas& canvas) const override { canvas.fill(bounds_, 10, canvas.theme().panel); }
+
+private:
+    struct Control {
+        Widget* widget;
+        float width;
+    };
+
+    void layout(Rect area) override {
+        constexpr float kSpace = 5, kGapToSlots = 14, kSlotsNeed = kSequences * 50.0f;
+        float width = kSpace * static_cast<float>(controls_.size() - 1);
+        for (const Control& c : controls_)
+            width += c.width;
+        Rect line = area;
+        if (area.w >= width + kGapToSlots + kSlotsNeed) {
+            line = area.takeRight(width, kGapToSlots);
+        } else {
+            line = area.takeBottom(kControlHeight, kSpacing);
+            width = std::min(width, line.w);
+        }
+        slots_->bounds = area;
+        line.y = line.centre().y - kControlHeight / 2;
+        line.h = kControlHeight;
+        const float stretch = (line.w - kSpace * static_cast<float>(controls_.size() - 1)) /
+                              (width - kSpace * static_cast<float>(controls_.size() - 1));
+        for (const Control& c : controls_)
+            c.widget->bounds = line.takeLeft(c.width * stretch, kSpace);
+    }
+
+    SequenceSlots* slots_;
+    std::vector<Control> controls_;
 };
 
 // ----------------------------------------------------------------------------------------------------------------- pad
@@ -526,6 +653,8 @@ std::unique_ptr<Panel> makePanel(UiContext& context, PanelId id) {
         return std::make_unique<EffectsPanel>(context);
     case PanelId::Lfos:
         return std::make_unique<LfoPanel>(context);
+    case PanelId::Sequences:
+        return std::make_unique<SequencesPanel>(context);
     case PanelId::Steps:
         return std::make_unique<StepsPanel>(context);
     case PanelId::Pad:

@@ -30,7 +30,7 @@ void load(Engine& engine, const FactoryPreset& preset) {
     params.apply(preset.params);
     for (int p = 0; p < kNumParams; ++p)
         engine.setParam(p, params[p]);
-    engine.setPattern(std::make_unique<Pattern>(Pattern::parse(preset.pattern)));
+    engine.setPattern(0, std::make_unique<Pattern>(Pattern::parse(preset.pattern)));
     measure(engine, 0.05);
 }
 

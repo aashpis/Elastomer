@@ -94,7 +94,8 @@ void Menu::click(Point at, const Rect& window) {
 void Menu::draw(Canvas& canvas, const Rect& window, Point mouse) {
     if (textWidth_ <= 0)
         for (const MenuItem& item : items_)
-            textWidth_ = std::max(textWidth_, canvas.textWidth(item.text, Font::Bold, kMenuTextSize));
+            textWidth_ = std::max(textWidth_, canvas.textWidth(item.text, Font::Bold, kMenuTextSize) +
+                                                  (item.swatch ? 17.0f : 0.0f));
     const Theme& theme = canvas.theme();
     const Grid g = grid(window);
     drawFloating(canvas, g.box, 9);
@@ -108,7 +109,10 @@ void Menu::draw(Canvas& canvas, const Rect& window, Point mouse) {
         const bool over = r.contains(mouse);
         if (over || item.current)
             canvas.fill(r.inset(1, 0.5f), 5, over ? theme.role(Role::OscA) : theme.line);
-        canvas.textIn(r.inset(7, 0), item.text,
+        Rect inner = r.inset(7, 0);
+        if (item.swatch)
+            canvas.fillCircle({inner.takeLeft(12, 5).x + 6, r.centre().y}, 5.5f, *item.swatch);
+        canvas.textIn(inner, item.text,
                       {Font::Bold, kMenuTextSize, over ? readableOn(theme.role(Role::OscA)) : theme.text});
     }
 }

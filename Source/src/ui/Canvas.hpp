@@ -81,7 +81,7 @@ public:
                float opacity = 1.0f);
 
     // ---- icons, drawn as strokes
-    enum class Icon { Left, Right, Down, Close, Gear, Sun, Moon };
+    enum class Icon { Left, Right, Down, Close, Gear, Sun, Moon, Undo, Redo, Record, More };
     void icon(Icon icon, Point centre, float size, Rgb color);
 
     /// Restricts drawing until the returned object goes out of scope.

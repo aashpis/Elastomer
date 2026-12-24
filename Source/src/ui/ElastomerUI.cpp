@@ -2,6 +2,7 @@
  * @file ElastomerUI.cpp
  * @brief The plugin window: connects the framework's events with panels, overlays, session and settings.
  */
+#include "Dialog.hpp"
 #include "DisplayScaling.hpp"
 #include "DistrhoPluginUtils.hpp"
 #include "DistrhoUI.hpp"
@@ -10,7 +11,9 @@
 #include "Overlays.hpp"
 #include "Panel.hpp"
 #include "Performance.hpp"
+#include "SequenceSlots.hpp"
 #include "SettingsPanel.hpp"
+#include "core/Files.hpp"
 #include "plugin/ElastomerPlugin.hpp"
 #include <chrono>
 #include <cstring>
@@ -46,6 +49,7 @@ protected:
     bool onMotion(const MotionEvent& event) override;
     bool onScroll(const ScrollEvent& event) override;
     bool onKeyboard(const KeyboardEvent& event) override;
+    bool onCharacterInput(const CharacterInputEvent& event) override;
 
 private:
     // HostLink
@@ -57,14 +61,14 @@ private:
 
     void hostSetState(const char* key, const std::string& value) override { setState(key, value.c_str()); }
 
-    bool hostAcceptsBulkParams() const override { return std::strcmp(getPluginFormatName(), "VST3") == 0; }
-
     // Shell
     void openMenu(const Rect& anchor, std::vector<MenuItem> items, std::function<void(int)> pick) override;
 
     void showMessage(const std::string& text) override { message_.show(text, now()); }
 
     void requestFile(FileRequest request) override;
+    void loadPreset(Sequence preset) override;
+    void askForName() override;
     void playNote(int note) override;
     void toggleSettings() override;
 
@@ -105,6 +109,9 @@ private:
     void press(const MouseEvent& event, Point at);
     void release();
     void updateHover(Point at);
+    void letGo(); ///< ends a drag without a click
+    void openFile(const std::string& path);
+    void chooseSlotFor(Sequence preset);
 
     /// Widgets that react right now: only the dialog's while it is open.
     const std::vector<Widget*>& activeWidgets() const { return settingsOpen_ ? dialogWidgets_ : mainWidgets_; }
@@ -121,6 +128,7 @@ private:
     std::vector<std::unique_ptr<Panel>> panels_;
     SettingsPanel settingsPanel_{context_};
     Menu menu_;
+    Dialog dialog_;
     Tooltip tooltip_;
     Message message_;
 
@@ -133,7 +141,7 @@ private:
     Widget *hovered_ = nullptr, *pressed_ = nullptr, *lastPressed_ = nullptr;
     const Widget* justUsed_ = nullptr; ///< gets no tooltip until the mouse has left it
     Point mouse_;
-    double lastPress_ = 0;
+    double lastPress_ = 0, lastScroll_ = 0;
     bool resizing_ = false;
 
     bool dirty_ = true, wasMoving_ = false, tooltipShown_ = false;
@@ -148,14 +156,14 @@ private:
 // --------------------------------------------------------------------------------------------------------------- setup
 
 namespace {
-const Telemetry* findTelemetry(void* plugin) {
-    return plugin != nullptr ? &static_cast<DISTRHO::ElastomerPlugin*>(plugin)->telemetry() : nullptr;
+LiveState* findLiveState(void* plugin) {
+    return plugin != nullptr ? &static_cast<DISTRHO::ElastomerPlugin*>(plugin)->live() : nullptr;
 }
 } // namespace
 
 ElastomerUI::ElastomerUI()
     : UI(DISTRHO_UI_DEFAULT_WIDTH, DISTRHO_UI_DEFAULT_HEIGHT),
-      session_(*this, findTelemetry(getPluginInstancePointer())) {
+      session_(*this, findLiveState(getPluginInstancePointer())) {
     loadFonts();
     for (int i = 0; i < kPanels; ++i)
         panels_.push_back(makePanel(context_, static_cast<PanelId>(i)));
@@ -169,6 +177,7 @@ ElastomerUI::ElastomerUI()
 }
 
 ElastomerUI::~ElastomerUI() {
+    session_.setRecording(false); // nobody would collect the notes
     if (saveSettingsAt_ > 0)
         settings_.save();
 }
@@ -302,16 +311,21 @@ void ElastomerUI::playNote(int note) {
 
 void ElastomerUI::requestFile(FileRequest request) {
     fileRequest_ = request;
-    const std::string suggestion = session_.presetName() + kPresetExtension;
+    const std::string suggestion = request == FileRequest::SaveBank ? std::string("Sequences") + kBankExtension
+                                                                    : session_.presetName() + kPresetExtension;
     DISTRHO::FileBrowserOptions options;
-    options.saving = request == FileRequest::SavePreset;
+    options.saving = request == FileRequest::SavePreset || request == FileRequest::SaveBank;
     switch (request) {
     case FileRequest::SavePreset:
-        options.title = "Save sound";
+        options.title = "Save sequence";
+        options.defaultName = suggestion.c_str();
+        break;
+    case FileRequest::SaveBank:
+        options.title = "Save all sequences";
         options.defaultName = suggestion.c_str();
         break;
     case FileRequest::OpenPreset:
-        options.title = "Open sound";
+        options.title = "Open a sound or a set of sequences";
         break;
     default:
         options.title = "Import a wavetable or a single cycle";
@@ -325,12 +339,16 @@ void ElastomerUI::uiFileBrowserSelected(const char* path) {
     if (path == nullptr)
         return;
     std::string error;
+    session_.beginGesture();
     switch (fileRequest_) {
     case FileRequest::SavePreset:
-        showMessage(session_.savePreset(path, error) ? "Saved " + session_.presetName() : error);
+        showMessage(session_.saveSequenceTo(path, error) ? "Saved " + session_.presetName() : error);
+        break;
+    case FileRequest::SaveBank:
+        showMessage(session_.saveBankTo(path, error) ? "All sequences saved" : error);
         break;
     case FileRequest::OpenPreset:
-        showMessage(session_.openPreset(path, error) ? "Opened " + session_.presetName() : error);
+        openFile(path);
         break;
     case FileRequest::ImportWaveA:
     case FileRequest::ImportWaveB: {
@@ -349,6 +367,90 @@ void ElastomerUI::uiFileBrowserSelected(const char* path) {
     touch();
 }
 
+void ElastomerUI::openFile(const std::string& path) {
+    std::string error;
+    LoadedFile file = loadFile(path, error);
+    if (file.sequence) {
+        file.sequence->name = Sequence::cleanName(files::baseName(path, kPresetExtension));
+        loadPreset(std::move(*file.sequence));
+        return;
+    }
+    if (!file.bank) {
+        showMessage(error);
+        return;
+    }
+    const auto load = [this, bank = std::shared_ptr<SequenceBank>(std::move(file.bank))] {
+        session_.beginGesture();
+        session_.loadBank(*bank);
+        showMessage("Opened " + std::to_string(bank->usedCount()) + " sequences");
+    };
+    if (session_.bank().usedCount() == 1 && session_.pattern().isEmpty())
+        return load();
+    dialog_.open({"Replace all your sequences?",
+                  "This file holds a whole set. It takes the place of every sequence you have "
+                  "now. Undo brings them back.",
+                  {"Replace all sequences", "Cancel"}},
+                 [load](int button, const std::string&) {
+                     if (button == 0)
+                         load();
+                 });
+}
+
+// ----------------------------------------------------------------------------------------------------- loading presets
+
+void ElastomerUI::loadPreset(Sequence preset) {
+    if (!session_.mustAskBeforeLoading()) {
+        session_.loadAgain(preset);
+        return;
+    }
+    const int empty = session_.bank().firstEmpty();
+    const std::string here = "Sequence " + std::to_string(session_.shown() + 1);
+    Dialog::Question question;
+    question.title = "Where should " + (preset.name.empty() ? std::string("this sound") : preset.name) + " go?";
+    question.body = here +
+                    " has steps of its own. You can keep it and load the preset as a new sequence, or give your steps "
+                    "the sound of the preset.";
+    question.buttons = {empty >= 0 ? "Add it as sequence " + std::to_string(empty + 1) : "Choose a sequence to replace",
+                        "Use its sound for my steps", "Cancel"};
+    dialog_.open(std::move(question), [this, empty, preset = std::move(preset)](int button, const std::string&) {
+        session_.beginGesture();
+        if (button == 1)
+            session_.load(preset, LoadInto::KeepSteps);
+        else if (button == 0 && empty >= 0)
+            session_.load(preset, LoadInto::NewSlot);
+        else if (button == 0)
+            chooseSlotFor(preset);
+        touch();
+    });
+}
+
+void ElastomerUI::chooseSlotFor(Sequence preset) {
+    std::vector<MenuItem> items{{"Replace", 0, true}};
+    for (int slot = 0; slot < kSequences; ++slot) {
+        MenuItem item{std::to_string(slot + 1) + "  " + session_.bank()[slot].name, slot, false,
+                      slot == session_.shown()};
+        item.swatch = sequenceColor(theme_, session_.bank()[slot].color);
+        items.push_back(std::move(item));
+    }
+    const Point middle = arrangement_.window.centre();
+    openMenu({middle.x - 70, arrangement_.window.h * 0.2f, 140, 1}, std::move(items),
+             [this, preset = std::move(preset)](int slot) { session_.loadOver(preset, slot); });
+}
+
+void ElastomerUI::askForName() {
+    Dialog::Question question;
+    question.title = "Name this sequence";
+    question.buttons = {"Rename", "Cancel"};
+    question.input = session_.bank()[session_.shown()].name;
+    question.suggestions = {"Kick", "Snare", "Hat",  "Bass",  "Lead",  "Bubble", "Squeak", "Metal",
+                            "Vox",  "Pad",   "Drop", "Break", "Build", "Fill",   "Intro"};
+    dialog_.open(std::move(question), [this](int button, const std::string& name) {
+        session_.beginGesture();
+        if (button == 0)
+            session_.renameSequence(name);
+    });
+}
+
 // ------------------------------------------------------------------------------------------------------------- drawing
 
 bool ElastomerUI::shouldRedraw(double time) {
@@ -356,7 +458,7 @@ bool ElastomerUI::shouldRedraw(double time) {
     const Telemetry* const t = session_.telemetry();
     constexpr float kVisiblePeak = 0.004f;
     const bool moving =
-        session_.isSounding() || message_.isVisible(time) ||
+        session_.isSounding() || session_.isRunning() || message_.isVisible(time) ||
         (t != nullptr && std::max(Telemetry::read(t->peakLeft), Telemetry::read(t->peakRight)) > kVisiblePeak);
     if (tooltip_.isDue(time) != tooltipShown_)
         dirty_ = true;
@@ -371,7 +473,10 @@ bool ElastomerUI::shouldRedraw(double time) {
 
 void ElastomerUI::uiIdle() {
     const double time = now();
-    session_.flush(time);
+    if (session_.update(time)) { // another sequence plays now: a drag must not go on in its sound
+        letGo();
+        touch();
+    }
     followWindowSize();
     if (saveSettingsAt_ > 0 && time >= saveSettingsAt_) {
         saveSettingsAt_ = 0;
@@ -443,9 +548,11 @@ void ElastomerUI::onNanoDisplay() {
     }
     if (windowStretched_ && !settings_.scalingNoticeDismissed)
         drawScalingNotice(canvas);
+    if (dialog_.isOpen())
+        dialog_.draw(canvas, window, mouse_);
     if (menu_.isOpen())
         menu_.draw(canvas, window, mouse_);
-    tooltipShown_ = settings_.tooltips && !menu_.isOpen() && tooltip_.isDue(time);
+    tooltipShown_ = settings_.tooltips && !menu_.isOpen() && !dialog_.isOpen() && tooltip_.isDue(time);
     if (tooltipShown_)
         tooltip_.draw(canvas, window, time);
     message_.draw(canvas, window, time);
@@ -462,6 +569,8 @@ Mouse ElastomerUI::mouseAt(Point at, uint modifiers) const {
 }
 
 elasto::ui::Widget* ElastomerUI::widgetAt(Point at) const {
+    if (dialog_.isOpen())
+        return nullptr;
     const auto& widgets = activeWidgets();
     for (auto it = widgets.rbegin(); it != widgets.rend(); ++it)
         if ((*it)->visible && (*it)->bounds.contains(at))
@@ -483,6 +592,11 @@ void ElastomerUI::updateHover(Point at) {
     tooltip_.update(widget, widget->bounds, settings_.tooltips ? widget->tip(at) : Tip{}, now());
 }
 
+void ElastomerUI::letGo() {
+    if (pressed_ != &keyboard_ && dynamic_cast<TouchPad*>(pressed_) == nullptr)
+        release();
+}
+
 void ElastomerUI::release() {
     if (pressed_ == nullptr)
         return;
@@ -502,6 +616,9 @@ void ElastomerUI::press(const MouseEvent& event, Point at) {
         return;
     }
     justUsed_ = widget;
+    const bool plays = widget == &keyboard_ || dynamic_cast<TouchPad*>(widget) != nullptr; // rather than edits
+    if (!plays)
+        session_.beginGesture();
     const Mouse mouse = mouseAt(at, event.mod);
     if (event.button != kPrimary) {
         widget->secondaryClick(mouse);
@@ -514,7 +631,7 @@ void ElastomerUI::press(const MouseEvent& event, Point at) {
     if (isDouble && widget->doubleClick(mouse))
         return;
     pressed_ = widget;
-    session_.setDragging(widget != &keyboard_ && dynamic_cast<TouchPad*>(widget) == nullptr);
+    session_.setDragging(!plays);
     widget->press(mouse);
 }
 
@@ -530,7 +647,12 @@ bool ElastomerUI::onMouse(const MouseEvent& event) {
     tooltip_.hide();
     touch();
     if (menu_.isOpen()) {
+        session_.beginGesture();
         menu_.click(at, arrangement_.window);
+        return true;
+    }
+    if (dialog_.isOpen()) {
+        dialog_.click(at, arrangement_.window);
         return true;
     }
     if (windowStretched_ && !settings_.scalingNoticeDismissed && noticeArea().contains(at)) {
@@ -563,7 +685,7 @@ bool ElastomerUI::onMotion(const MotionEvent& event) {
         touch();
     } else {
         updateHover(at);
-        if (menu_.isOpen())
+        if (menu_.isOpen() || dialog_.isOpen())
             touch();
     }
     return pressed_ != nullptr;
@@ -575,6 +697,10 @@ bool ElastomerUI::onScroll(const ScrollEvent& event) {
     Widget* const widget = menu_.isOpen() ? nullptr : widgetAt(at);
     if (widget == nullptr || amount == 0.0f || pressed_ != nullptr)
         return false;
+    constexpr double kSameScroll = 0.6; // seconds between two turns of the wheel that are undone together
+    const double time = now();
+    if (time - std::exchange(lastScroll_, time) > kSameScroll)
+        session_.beginGesture();
     const bool used = widget->scroll(mouseAt(at, event.mod), amount);
     if (used)
         touch();
@@ -582,7 +708,28 @@ bool ElastomerUI::onScroll(const ScrollEvent& event) {
 }
 
 bool ElastomerUI::onKeyboard(const KeyboardEvent& event) {
-    if (!event.press || event.key != kKeyEscape)
+    constexpr uint kEnter = 13;
+    if (dialog_.isOpen()) { // takes every key, so that typing a name does not trigger anything in the host
+        if (event.press && event.key == kKeyEscape)
+            dialog_.close();
+        else if (event.press && event.key == kKeyBackspace)
+            dialog_.erase();
+        else if (event.press && event.key == kEnter)
+            dialog_.confirm();
+        touch();
+        return true;
+    }
+    if (!event.press)
+        return false;
+    if ((event.mod & (kModifierControl | kModifierSuper)) != 0 && (event.key == 'z' || event.key == 'Z')) {
+        const bool redo = (event.mod & kModifierShift) != 0;
+        if (!(redo ? session_.canRedo() : session_.canUndo()))
+            return false; // nothing here: the host may have something to undo
+        redo ? session_.redo() : session_.undo();
+        touch();
+        return true;
+    }
+    if (event.key != kKeyEscape)
         return false;
     if (menu_.isOpen())
         menu_.close();
@@ -592,6 +739,15 @@ bool ElastomerUI::onKeyboard(const KeyboardEvent& event) {
         session_.selectStep(-1);
     else
         return false; // let the host have it
+    touch();
+    return true;
+}
+
+bool ElastomerUI::onCharacterInput(const CharacterInputEvent& event) {
+    if (!dialog_.isOpen())
+        return false;
+    if (static_cast<unsigned char>(event.string[0]) >= 0x20 && event.string[0] != 0x7F)
+        dialog_.type(event.string);
     touch();
     return true;
 }

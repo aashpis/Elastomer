@@ -1,18 +1,20 @@
 /**
  * @file Session.hpp
- * @brief Everything the interface edits: parameters, pattern, step locks, user tables and presets.
+ * @brief Everything the interface edits: sequences with their sounds and steps, step locks, drawn waves and presets.
  *
- * Widgets talk to the Session and never to the host. The Session decides whether an edit changes the knob or the lock
- * of the selected step, and reports changes through the HostLink.
+ * Widgets talk to the Session and never to the host. The Session decides whether an edit changes the knob, the lock of
+ * the selected step or the recording, keeps the undo history, and reports changes through the HostLink.
+ *
+ * The interface always shows the sequence that plays. When the engine moves on to another one, update() follows.
  */
 #pragma once
-#include "core/Pattern.hpp"
-#include "core/Presets.hpp"
+#include "UndoHistory.hpp"
+#include "core/Sequence.hpp"
 #include "core/StateKeys.hpp"
-#include "core/UserTable.hpp"
-#include "dsp/Telemetry.hpp"
+#include "dsp/LiveState.hpp"
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace elasto::ui {
@@ -25,23 +27,28 @@ public:
     virtual void hostEndEdit(int param) = 0;
     virtual void hostSetState(const char* key, const std::string& value) = 0;
 
-    /// True if a state message may change all parameters at once, which VST3 hosts need for presets.
-    virtual bool hostAcceptsBulkParams() const = 0;
-
 protected:
     ~HostLink() = default;
 };
 
+/// Where a preset goes.
+enum class LoadInto {
+    Current,   ///< replaces the current sequence
+    NewSlot,   ///< becomes a sequence of its own in the first empty slot
+    KeepSteps, ///< only its sound is used, for the steps that are already there
+};
+
 class Session {
 public:
-    Session(HostLink& host, const Telemetry* telemetry);
+    /// @param live shared with the engine; without one the session works on its own, as in tests
+    Session(HostLink& host, LiveState* live);
 
     // ---- parameters; "current" means the lock of the selected step if there is one, otherwise the knob
     float value(int param) const; ///< current value in knob units
 
     float norm(int param) const { return toNorm(param, value(param)); }
 
-    float knob(int param) const { return params_[param]; } ///< the knob, ignoring locks
+    float knob(int param) const { return sound_[param]; } ///< the knob, ignoring locks
 
     std::string text(int param) const { return formatValue(param, value(param)); }
 
@@ -52,21 +59,52 @@ public:
     void clearLockOrReset(int param);
 
     // ---- what is sounding right now
-    bool isSounding() const { return telemetry_ != nullptr && Telemetry::read(telemetry_->sounding); }
+    bool isSounding() const { return Telemetry::read(live_.telemetry.sounding); }
 
     float liveNorm(int param) const; ///< after locks and modulation while a note plays, otherwise like norm()
 
     int liveChoice(int param) const { return stepIndex(param, liveNorm(param)); }
 
-    const Telemetry* telemetry() const { return telemetry_; }
+    const Telemetry* telemetry() const { return &live_.telemetry; }
 
     /// While a control is dragged, graphs follow the control instead of the modulated sound.
     void setDragging(bool dragging) { dragging_ = dragging; }
 
-    // ---- pattern
-    const Pattern& pattern() const { return pattern_; }
+    // ---- sequences
+    const SequenceBank& bank() const { return bank_; }
 
-    Step& editStep(int index); ///< marks the pattern as changed
+    int shown() const { return bank_.current(); } ///< the sequence that plays and is edited
+
+    int queued() const { return live_.queued.load(std::memory_order_relaxed); } ///< or LiveState::kNone
+
+    bool isRunning() const { return Telemetry::read(live_.telemetry.running); }
+
+    /// Plays a used slot, at the moment set by Launch if another one is running.
+    void launch(int slot);
+
+    /// Creates a sequence with the current sound and no steps in an empty slot, and launches it.
+    void addSequence(int slot);
+
+    /// Copies the shown sequence into the first empty slot. Returns the slot, or -1 if all are used.
+    int duplicateSequence();
+    void removeSequence(int slot); ///< the shown one cannot be removed
+    void renameSequence(const std::string& name);
+    void colorSequence(int color);
+    void copySequence();
+
+    bool canPaste() const { return clipboard_.has_value(); }
+
+    void pasteSequence(); ///< over the shown one
+
+    /// Gives every other sequence the sound and drawn waves of the shown one. Their steps and timing stay.
+    void copySoundToAll();
+
+    // ---- steps of the shown sequence
+    const Pattern& pattern() const { return shownSequence().steps; }
+
+    int length() const { return static_cast<int>(sound_[p_seqL]); }
+
+    Step& editStep(int index); ///< marks the steps as changed
 
     int selectedStep() const { return selected_; }
 
@@ -74,16 +112,35 @@ public:
 
     bool isEditingLocks(int param) const { return selected_ >= 0 && paramInfo(param).canLock(); }
 
-    bool isLocked(int param) const { return isEditingLocks(param) && pattern_[selected_].locks.has(param); }
+    bool isLocked(int param) const { return isEditingLocks(param) && pattern()[selected_].locks.has(param); }
 
     bool hasLockAnywhere(int param) const;
     void clearPattern();
+
+    /// Repeats the steps behind themselves, up to 64.
+    void doubleLength();
+
+    void copyStep(int index) { stepClipboard_ = pattern()[index]; }
+
+    bool canPasteStep() const { return stepClipboard_.has_value(); }
+
+    void pasteStep(int index);
+
+    /// Locks every setting of a step, so that it keeps this sound whatever happens to the knobs.
+    void lockWholeSound(int index, const ParamSet& sound);
+
+    void turnSequencerOn(); ///< lets keys run the steps, unless the sequencer is on already
+
+    // ---- recording
+    bool isRecording() const { return live_.recording.load(std::memory_order_relaxed); }
+
+    void setRecording(bool on);
 
     // ---- wavetables
     const Wavetable& table(int index) const;
     unsigned tableRevision(int index) const; ///< changes whenever the table's contents change
 
-    const UserTable& userTable(int slot) const { return userTables_[static_cast<size_t>(slot)].edited; }
+    const UserTable& userTable(int slot) const { return shownSequence().tables[static_cast<size_t>(slot)]; }
 
     /// Gives an oscillator (0 = A, 1 = B) its own editable table, copying the one it plays. True if a copy was made.
     bool makeEditable(int oscillator);
@@ -91,50 +148,103 @@ public:
     /// Changes a user table through `edit(UserTable&)`.
     template <class F>
     void editTable(int slot, F&& edit) {
-        edit(userTables_[static_cast<size_t>(slot)].edited);
+        beforeChange(shown());
+        edit(bank_[shown()].tables[static_cast<size_t>(slot)]);
         tableChanged(slot);
     }
 
     // ---- presets
-    const std::string& presetName() const { return presetName_; }
+    std::string presetName() const; ///< name of the shown sequence, "Init" if it has none
 
-    void loadFactoryPreset(int index); ///< wraps around at both ends
+    /// A built-in preset, ready for load(). Wraps around at both ends.
+    static Sequence factorySequence(int index);
 
-    void stepPreset(int direction) { loadFactoryPreset(presetIndex_ + direction); }
+    int presetIndex() const; ///< of the shown sequence, or -1 if it is not a built-in one
 
+    /// True if loading would put existing steps at risk, so the user should choose what happens.
+    bool mustAskBeforeLoading() const { return !browsing_ && !pattern().isEmpty(); }
+
+    /// Loads a preset. While the user goes on browsing, further presets take the same way without a question.
+    void load(const Sequence& preset, LoadInto where);
+
+    /// Loads over the sequence in `slot`, for a bank without empty slots.
+    void loadOver(const Sequence& preset, int slot);
+
+    /// Goes on as decided before, or replaces the current sequence if it has no steps.
+    void loadAgain(const Sequence& preset) { load(preset, browsing_ ? *browsing_ : LoadInto::Current); }
+
+    void loadBank(const SequenceBank& bank);
     void mutate(); ///< moves some settings a little, at random
-    bool savePreset(const std::string& path, std::string& error);
-    bool openPreset(const std::string& path, std::string& error);
+    bool saveSequenceTo(const std::string& path, std::string& error);
+    bool saveBankTo(const std::string& path, std::string& error);
+
+    // ---- undo
+    /// Call at the start of every click, menu choice or scroll: what follows is undone together.
+    void beginGesture() { history_.beginStep(); }
+
+    bool canUndo() const { return history_.canUndo(); }
+
+    bool canRedo() const { return history_.canRedo(); }
+
+    void undo() { travel(history_.undo(captured())); }
+
+    void redo() { travel(history_.redo(captured())); }
 
     // ---- from the host
     void hostChangedParam(int param, float value);
     void hostChangedState(std::string_view key, std::string_view value);
 
-    /// Sends collected pattern and table changes. Call regularly; sends at most every 60 ms.
-    void flush(double now);
+    /**
+     * Follows the engine, stores what was recorded and sends collected changes, at most every 60 ms. Call regularly.
+     * @return true if another sequence is shown now, so that anything being dragged must be let go
+     */
+    bool update(double now);
+
+    /// Sends everything that is still waiting.
+    void flush();
 
 private:
-    struct TableSlot {
-        UserTable edited;
-        std::unique_ptr<Wavetable> rendered;
-        unsigned revision = 1;
-        bool unsent = false;
-    };
+    const Sequence& shownSequence() const { return bank_[bank_.current()]; }
 
+    void beforeChange(int slot); ///< remembers a sequence for undo and ends preset browsing
+
+    void markChanged(int slot, unsigned parts) { unsent_[static_cast<size_t>(slot)] |= parts; }
+
+    void sendSequence(int slot, unsigned parts, bool select);
+    void informHost(); ///< makes the host read the knobs of the sequence that plays now
+    void applySound(int slot, const ParamSet& sound);
+    void show(int slot); ///< after the engine switched
     void tableChanged(int slot);
-    void sendPattern();
-    void applyParams(const ParamSet& params);
-    void rename(const std::string& name);
+    void storeRecording();
+    void recordLock(int param, float norm);
     float snapped(int param, float value) const;
 
+    UndoHistory::Capture captured();
+    void travel(const UndoHistory::Step* step);
+
     HostLink& host_;
-    const Telemetry* telemetry_;
-    ParamSet params_;
-    Pattern pattern_;
-    std::array<TableSlot, kUserTables> userTables_;
-    std::string presetName_ = "Init";
-    int presetIndex_ = 0, selected_ = -1;
-    bool patternUnsent_ = false, dragging_ = false;
+    std::unique_ptr<LiveState> ownLive_; ///< only if none was given
+    LiveState& live_;
+    std::unique_ptr<SequenceBank> storage_ = std::make_unique<SequenceBank>(); ///< half a megabyte
+    SequenceBank& bank_ = *storage_; ///< its sounds are only up to date where noted; the LiveState has the truth
+    ParamSet sound_;                 ///< knobs of the shown sequence and the global ones
+    std::array<unsigned, kSequences> unsent_{}; ///< Sequence::Part bits of each slot
+    UndoHistory history_;
+    std::optional<Sequence> clipboard_;
+    std::optional<Step> stepClipboard_;
+
+    struct RenderedTable {
+        std::unique_ptr<Wavetable> table;
+        unsigned revision = 1;
+        bool outdated = true;
+    };
+
+    mutable std::array<RenderedTable, kUserTables> rendered_;
+
+    std::optional<LoadInto> browsing_; ///< how the last preset was loaded, until something else is edited
+    int browsedSlot_ = -1;
+    int selected_ = -1, edited_ = -1, recordedStep_ = -1;
+    bool dragging_ = false, loading_ = false, hostOutdated_ = false;
     double lastSent_ = 0;
     Noise random_;
 };

@@ -24,6 +24,9 @@ public:
     /// One sine wave.
     UserTable();
 
+    /// True for the untouched table: one sine wave.
+    bool isPlain() const { return frames() == 1 && samples_ == UserTable().samples_; }
+
     int frames() const { return static_cast<int>(samples_.size()) / kUserFrameSize; }
 
     float* frame(int index) { return samples_.data() + index * kUserFrameSize; }

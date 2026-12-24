@@ -26,6 +26,7 @@ struct Telemetry {
     Shared<float> level{0};                        ///< envelope of the lead voice
     Shared<float> bpm{0};
     Shared<int> step{-1};         ///< sequencer step being played, or -1
+    Shared<bool> running{false};  ///< the sequencer is playing
     Shared<bool> sounding{false}; ///< at least one voice is active
 
     template <class T>

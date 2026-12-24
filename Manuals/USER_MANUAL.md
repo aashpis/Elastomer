@@ -1,6 +1,6 @@
 # Elastomer user manual
 
-Version 1.1.0
+Version 1.2.0
 
 ![Elastomer in light mode](images/light.png)
 
@@ -22,7 +22,7 @@ Version 1.1.0
 3. Drag **Position** in Oscillator A. The wave you see is the wave you hear.
 4. Click **Mutate** a few times. It nudges some settings at random and leaves volume, tuning and steps alone.
 
-Presets under **Sequences** play a pattern. Hold one low key to hear them.
+Presets under **Sequences** play steps. Hold one low key to hear them.
 
 ## The window
 
@@ -37,6 +37,7 @@ Drag the bottom right corner to resize. Text and lines are redrawn at every size
 | See what it does | Rest the mouse on it |
 | See its exact value | Rest the mouse on it, or start dragging |
 | Close a menu or Settings | Press Esc or click outside it |
+| Undo or redo | Ctrl+Z or Ctrl+Shift+Z (Cmd on a Mac), or the arrow buttons in the sequence row |
 
 A small dot moving around a knob shows where an envelope, LFO or the pad is pushing it.
 
@@ -128,24 +129,73 @@ The trigger setting decides when it starts. Free never restarts, Trig restarts o
 
 Drag the pad to move two controls at once. It springs back when you let go. The mod wheel also moves Y.
 
-## Steps and locks
+## Sequences
 
-One voice can be a different instrument on every step. Load **One Voice Kit** and hold a low key to hear a kick, a bubble and a squeak from a single pattern.
+Elastomer holds 16 sequences, shown as a row of slots. One plays at a time, and it is always the one you see and edit.
+
+![The sequence row and the steps](images/sequences.png)
+
+Each sequence remembers everything: its steps, a complete sound with every knob, and its own drawn waves. Turning a knob changes only the sequence that is playing. Pad positions, tempo, sequencer mode, **Latch**, **Root** and **Launch** are shared by all of them.
+
+### Play and switch
+
+| To do this | Do this |
+|---|---|
+| Start a new sequence | Click an empty slot. It begins with the current sound and no steps |
+| Play another sequence | Click its slot. An outline means that it is waiting for its turn |
+| Choose when it takes over | Set **Launch**: at once, next step, next beat, next bar or sequence end |
+| Keep it running without a key | Turn on **Latch**, then press a key once. Turn Latch off to stop |
+| Rename, copy, color, save or clear it | Right-click its slot, or click the three dots |
+| Delete it | Play another sequence, then right-click its slot |
+
+A sequence without steps lets you play its sound with the keys.
+
+### Write steps
+
+One voice can be a different instrument on every step. Load **One Voice Kit** and hold a low key to hear a kick, a bubble and a squeak from a single sequence.
 
 1. Click the large step buttons to place notes. This turns the sequencer on in **Key** mode.
-2. Hold a key. The pattern plays and follows the key you hold.
+2. Hold a key. The steps play and follow the key you hold.
 3. Drag the small graph above a step to change its note.
-4. Click the small button below a step to select it. The panel gets a yellow outline.
-5. Turn any knob. The value now applies to that step only, and the knob shows it in yellow.
-6. Click **Done**, or press Esc.
+4. For more than 16 steps, open page 2, 3 or 4 and add a step there. **Double the length** in the slot's menu repeats what you have.
 
-While a step is selected, the bottom row sets its note, velocity, gate, rolls and slide. A step can also have locks without a note. It then reshapes the sound that is already playing.
+Right-click a step to slide into it, and scroll on it to add rolls.
 
-- Right-click a step to turn slide on or off.
-- Scroll on a step to add rolls.
-- Right-click the small button to clear that step's locks.
+### Give a step its own sound
 
-**Host** mode follows your song's position instead of a held key. You still hold a key to set the pitch.
+1. Click the small button below a step. The panel gets a yellow outline.
+2. Turn any knob. The value applies to that step only, and the knob shows it in yellow. This is called a lock.
+3. Click **Done**, or press Esc.
+
+**Sound...** goes further: it gives the step a whole preset, or locks everything as it is now. It also copies and pastes steps. A lock lasts until the next step that has a note or a lock. A step can have locks without a note, and then reshapes the sound that is already playing.
+
+### Record
+
+1. Click the round **Record** button.
+2. Play. The first key starts the sequence, and in an empty sequence it also becomes the root. Notes land on the nearest step with their velocity and length.
+3. Turn knobs while it runs. Every step that passes takes the value as a lock.
+4. Click **Record** again to stop. One Undo takes back the whole recording.
+
+Knob moves are recorded from Elastomer's own window, not from Ableton's controls or a hardware controller.
+
+### Follow the song
+
+**Host** mode plays in time with your DAW's timeline instead of starting with your key. With **Latch** on, the sequence starts and stops with the song, and plays from the note in **Root** until you press a key.
+
+If you jump to another place in the song, the steps fall back in line with the bars, so the same place always sounds the same.
+
+### Presets and your sequences
+
+If the current sequence has steps, Elastomer asks where a preset should go:
+
+- **Add it as a new sequence** puts it in the next empty slot. If all 16 are used, you choose one to replace.
+- **Use its sound for my steps** keeps your steps and their timing, and changes only the sound.
+
+After that you can go on browsing with the arrows. The presets take the same place without asking again, until you change something.
+
+### Automation
+
+Automation from your DAW always goes to the sequence that is playing and changes its sound. A sequence that takes over starts with its own settings, until the automation moves again.
 
 ## Recipes
 
@@ -162,7 +212,9 @@ Start from the **Init** preset each time.
 
 ## Saving
 
-Your DAW saves the whole sound with the project, including steps and drawn waves. To use a sound elsewhere, click **Save** to write an `.elasto` file and **Open** to load it.
+Your DAW saves all sequences with the project, including sounds, steps and drawn waves. To use one elsewhere, click **Save** to write it to an `.elasto` file. **Save all sequences** in the slot's menu writes the whole set to an `.elastoset` file. **Open** reads both.
+
+Projects and files from versions 1.0 and 1.1 open as a single sequence.
 
 ## If something isn't right
 
@@ -173,7 +225,10 @@ Your DAW saves the whole sound with the project, including steps and drawn waves
 | Some panels are missing | Look for the page tabs at the top, or enlarge the window |
 | Oscillator B is silent | Turn **Mix** to the right |
 | A knob changes only one step | A step is selected. Click **Done** |
-| A pattern plays when you expect a note | Set the sequencer to **Off** |
+| Steps play when you expect a note | Set the sequencer to **Off**, or switch to a sequence without steps |
+| Another sequence doesn't start right away | It waits for the moment set by **Launch** |
+| A sequence doesn't stop | Turn off **Latch** |
+| Typing a name does nothing | Some DAWs keep the keyboard to themselves. Click one of the suggested names |
 | Presets don't appear in the DAW's browser | They are in the menu at the top of Elastomer's own window |
 | The CPU load is high | Lower Unison, or use Mono instead of Poly. Turn on **Fewer screen updates**, or close the window |
 

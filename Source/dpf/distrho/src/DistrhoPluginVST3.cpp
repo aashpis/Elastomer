@@ -713,6 +713,11 @@ public:
         const uint32_t hints = fPlugin.getParameterHints(index);
         float value = ranges.getUnnormalizedValue(normalized);
 
+        // Elastomer patch: the plugin changes values itself when it moves on to another sequence. Compare with what it
+        // has now, or a new value that happens to equal the old sequence's one would be skipped.
+        if (!fPlugin.isParameterOutputOrTrigger(index))
+            fCachedParameterValues[kVst3InternalParameterBaseCount + index] = fPlugin.getParameterValue(index);
+
         // convert as needed as check for changes
         if (hints & kParameterIsBoolean)
         {

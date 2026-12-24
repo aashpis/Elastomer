@@ -107,6 +107,8 @@ void Voice::updateValues(const VoiceContext& context, float seconds) {
     values_ = context.knobs;
     if (context.locks != nullptr)
         context.locks->applyTo(values_.data());
+    if (context.touched >= 0)
+        values_[static_cast<size_t>(context.touched)] = context.touchedValue;
 
     const ModTargets& targets = ModTargets::get();
     const auto modulate = [&](int selector, float amount) {

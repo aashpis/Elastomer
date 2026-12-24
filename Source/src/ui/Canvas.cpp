@@ -213,6 +213,26 @@ void Canvas::icon(Icon icon, Point c, float size, Rgb color) {
         }
         break;
     }
+    case Icon::Undo:
+    case Icon::Redo: { // a hook with an arrow head
+        const float d = icon == Icon::Undo ? 1.0f : -1.0f;
+        vg_.moveTo(c.x - d * r * 0.4f, c.y - r * 0.95f);
+        vg_.lineTo(c.x - d * r * 0.95f, c.y - r * 0.35f);
+        vg_.lineTo(c.x - d * r * 0.4f, c.y + r * 0.25f);
+        vg_.moveTo(c.x - d * r * 0.95f, c.y - r * 0.35f);
+        vg_.lineTo(c.x + d * r * 0.3f, c.y - r * 0.35f);
+        vg_.bezierTo(c.x + d * r * 1.15f, c.y - r * 0.35f, c.x + d * r * 1.15f, c.y + r * 0.85f, c.x + d * r * 0.3f,
+                     c.y + r * 0.85f);
+        vg_.lineTo(c.x - d * r * 0.3f, c.y + r * 0.85f);
+        break;
+    }
+    case Icon::Record:
+        fillCircle(c, r * 0.75f, color);
+        return;
+    case Icon::More:
+        for (float x : {-0.75f, 0.0f, 0.75f})
+            fillCircle({c.x + x * r, c.y}, 1.7f, color);
+        return;
     case Icon::Moon: // two arcs that share their end points
         vg_.arc(c.x, c.y, r * 0.9f, -0.35f * kPi, 1.05f * kPi, NanoVG::CW);
         vg_.quadTo(c.x + r * 0.35f, c.y + r * 0.25f, c.x + r * 0.9f * std::cos(-0.35f * kPi),

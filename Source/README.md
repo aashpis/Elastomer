@@ -19,6 +19,13 @@ The files are unsigned, so Windows SmartScreen may warn about the standalone app
 
 ## Changes
 
+**1.2.0**
+- 16 sequences of up to 64 steps, each with its own complete sound and drawn waves. Launch them like clips: at once, on the next step, beat or bar, or when the current one ends.
+- Record notes and knob moves, latch, undo and redo, and whole presets on single steps.
+- Loading a preset no longer overwrites steps without asking.
+- Fixed: changing Rate while playing could fire a burst of steps.
+- Projects from 1.0 and 1.1 open as a single sequence.
+
 **1.1.0**
 - New interface: light and dark mode, six color schemes, your own colors, adjustable text size, tooltips on every control, and a freely resizable window that rearranges itself and stays sharp.
 - Uses less CPU, and almost none while silent.

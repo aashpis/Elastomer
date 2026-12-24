@@ -89,7 +89,7 @@ int main(int argc, char** argv) {
         params.apply(preset.params);
         for (int p = 0; p < kNumParams; ++p)
             engine.setParam(p, params[p]);
-        engine.setPattern(std::make_unique<Pattern>(Pattern::parse(preset.pattern)));
+        engine.setPattern(0, std::make_unique<Pattern>(Pattern::parse(preset.pattern)));
 
         double length = 0;
         const auto events = phraseFor(preset, params[p_voice] > 1.5f, length);

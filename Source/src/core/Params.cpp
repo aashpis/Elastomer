@@ -28,6 +28,8 @@ const char* const kLfoShapeNames[] = {"Sine", "Tri", "Tri -", "Saw", "Saw -", "S
 const char* const kLfoMultNames[] = {"1x", "2x", "4x", "8x", "16x", "32x", "64x", "128x", "256x"};
 const char* const kSequencerNames[] = {"Off", "Key", "Host"};
 const char* const kRateNames[] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
+const char* const kOffOnNames[] = {"Off", "On"};
+const char* const kLaunchNames[] = {"At once", "Next step", "Next beat", "Next bar", "Sequence end"};
 // clang-format on
 
 const std::array<ParamInfo, kNumParams>& table() {
@@ -146,6 +148,11 @@ std::string formatValue(int id, float value) {
         return print("+%.1f dB", n * units::kClipDb);
     case ParamUnit::VolumeDb:
         return n < 0.001f ? "-inf" : print("%+.1f dB", units::volumeDb(n));
+    case ParamUnit::Note: {
+        static constexpr const char* kNames[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+        const auto note = static_cast<int>(value);
+        return kNames[note % 12] + std::to_string(note / 12 - 2); // middle C is C3, as in Ableton Live
+    }
     case ParamUnit::Number:
         break;
     }

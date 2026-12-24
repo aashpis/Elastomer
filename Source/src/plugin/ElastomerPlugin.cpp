@@ -1,6 +1,5 @@
 #include "ElastomerPlugin.hpp"
 #include "core/FlushDenormals.hpp"
-#include "core/Presets.hpp"
 #include "core/StateKeys.hpp"
 #include <string_view>
 
@@ -10,8 +9,8 @@ using namespace elasto;
 
 namespace {
 
-constexpr const char* kStates[] = {statekey::kPattern, statekey::kUserTables[0], statekey::kUserTables[1],
-                                   statekey::kPresetName};
+constexpr const char* kStates[] = {statekey::kSequences, statekey::kPattern, statekey::kUserTables[0],
+                                   statekey::kUserTables[1], statekey::kPresetName};
 constexpr uint32_t kStateCount = sizeof kStates / sizeof kStates[0];
 
 } // namespace
@@ -48,29 +47,59 @@ void ElastomerPlugin::initState(uint32_t index, State& state) {
     state.defaultValue = "";
 }
 
+void ElastomerPlugin::refreshBank() const {
+    const LiveState& live = engine_.live();
+    bank_->select(live.current.load(std::memory_order_relaxed));
+    for (int slot = 0; slot < kSequences; ++slot)
+        if ((*bank_)[slot].used)
+            (*bank_)[slot].sound = live.sounds.snapshot(slot);
+}
+
+void ElastomerPlugin::sendToEngine(int slot, unsigned parts) {
+    const Sequence& sequence = (*bank_)[slot];
+    if ((parts & Sequence::kSound) != 0)
+        engine_.live().sounds.load(slot, sequence.sound);
+    if ((parts & Sequence::kStepData) != 0)
+        engine_.setPattern(slot, std::make_unique<Pattern>(sequence.steps));
+    for (int t = 0; t < kUserTables; ++t) {
+        const UserTable& table = sequence.tables[static_cast<size_t>(t)];
+        bool& drawn = drawn_[static_cast<size_t>(slot)][static_cast<size_t>(t)];
+        if ((parts & (Sequence::kTableA << t)) == 0 || (table.isPlain() && !drawn))
+            continue; // rendering takes milliseconds, and most tables were never touched
+        drawn = !table.isPlain();
+        engine_.setUserTable(slot, t, table.render());
+    }
+}
+
 /// Called from a control thread, possibly while run() is active. Everything heavy happens here, not on the audio
 /// thread.
 void ElastomerPlugin::setState(const char* key, const char* value) {
+    const std::lock_guard<std::mutex> lock(bankMutex_);
+    refreshBank();
+    if (std::string_view(key) == statekey::kEditSequence) {
+        const SequenceBank::Change change = bank_->applyMessage(value);
+        if (change.slot < 0)
+            return;
+        sendToEngine(change.slot, change.parts);
+        if (change.selects)
+            engine_.live().select(change.slot);
+        return;
+    }
+    bank_->applyState(key, value);
     const std::string_view name(key);
-    if (name == statekey::kPattern) {
-        engine_.setPattern(std::make_unique<Pattern>(Pattern::parse(value)));
-        return;
+    if (name == statekey::kSequences || name == statekey::kPattern) {
+        for (int slot = 0; slot < kSequences; ++slot)
+            sendToEngine(slot, Sequence::kEverything);
+        engine_.live().select(bank_->current());
+    } else if (name != statekey::kPresetName) {
+        sendToEngine(bank_->current(), Sequence::kTableA | Sequence::kTableB);
     }
-    if (name == statekey::kAllParams) {
-        ParamSet params;
-        params.apply(value);
-        for (int id = 0; id < kNumParams; ++id)
-            engine_.setParam(id, params[id]);
-        return;
-    }
-    for (int slot = 0; slot < kUserTables; ++slot) {
-        if (name != statekey::kUserTables[slot])
-            continue;
-        if (*value == '\0') // a project saved before anything was drawn
-            engine_.setUserTable(slot, UserTable().render());
-        else if (const auto table = UserTable::decode(value))
-            engine_.setUserTable(slot, table->render());
-    }
+}
+
+String ElastomerPlugin::getState(const char* key) const {
+    const std::lock_guard<std::mutex> lock(bankMutex_);
+    refreshBank();
+    return String(bank_->stateValue(key).c_str());
 }
 
 Transport ElastomerPlugin::readTransport() const {
@@ -79,6 +108,8 @@ Transport ElastomerPlugin::readTransport() const {
     transport.playing = time.playing;
     if (!time.bbt.valid)
         return transport;
+    if (time.bbt.beatsPerBar > 0 && time.bbt.beatType > 0)
+        transport.barBeats = static_cast<double>(time.bbt.beatsPerBar) * 4.0 / static_cast<double>(time.bbt.beatType);
     const double quartersPerBeat = 4.0 / (time.bbt.beatType > 0 ? static_cast<double>(time.bbt.beatType) : 4.0);
     const double tick = time.bbt.ticksPerBeat > 0 ? time.bbt.tick / time.bbt.ticksPerBeat : 0.0;
     const double beats = (time.bbt.bar - 1) * static_cast<double>(time.bbt.beatsPerBar) + (time.bbt.beat - 1) + tick;

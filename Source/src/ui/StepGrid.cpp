@@ -4,20 +4,19 @@
 
 namespace elasto::ui {
 namespace {
-constexpr float kSequencerKey = 1; ///< value of p_seqM that runs the pattern while a key is held
 constexpr float kGap = 3, kTriggerHeight = 26, kLockHeight = 20;
 } // namespace
 
 // ------------------------------------------------------------------------------------------------------------ StepGrid
 
 Rect StepGrid::cell(int step, Part part) const {
-    Rect column = bounds.column(step, kSteps, kGap);
+    Rect column = bounds.column(step - first(), kPageSteps, kGap);
     const Rect lock = column.takeBottom(kLockHeight, kGap), trigger = column.takeBottom(kTriggerHeight, kGap);
     return part == Part::Lock ? lock : part == Part::Trigger ? trigger : column;
 }
 
 StepGrid::Hit StepGrid::hitAt(Point at) const {
-    for (int step = 0; step < kSteps; ++step)
+    for (int step = first(); step < first() + kPageSteps; ++step)
         for (Part part : {Part::Note, Part::Trigger, Part::Lock})
             if (cell(step, part).contains(at))
                 return {step, part};
@@ -30,12 +29,12 @@ bool StepGrid::isPlaying(int step) const {
 }
 
 float StepGrid::opacity(int step) const {
-    return step < static_cast<int>(session().knob(p_seqL)) ? 1.0f : 0.35f;
+    return step < session().length() ? 1.0f : 0.35f;
 }
 
 void StepGrid::draw(Canvas& canvas, const DrawState& state) {
     const Hit over = state.hovered ? hitAt(hover_) : Hit{grabbed_, Part::Note};
-    for (int step = 0; step < kSteps; ++step) {
+    for (int step = first(); step < first() + kPageSteps; ++step) {
         drawNote(canvas, step, over.step == step && over.part == Part::Note);
         drawTrigger(canvas, step, over.step == step && over.part == Part::Trigger);
         drawLock(canvas, step, over.step == step && over.part == Part::Lock);
@@ -118,9 +117,16 @@ void StepGrid::press(const Mouse& mouse) {
     case Part::Trigger: {
         Step& step = session().editStep(hit.step);
         step.trigger = !step.trigger;
-        if (step.trigger && session().knob(p_seqM) < 0.5f) {
-            session().set(p_seqM, kSequencerKey);
+        if (!step.trigger)
+            break;
+        if (session().knob(p_seqM) < 0.5f) {
+            session().turnSequencerOn();
             ui.shell.showMessage("Sequencer on. Hold a key to hear it");
+        }
+        if (hit.step >= session().length()) { // nobody adds a step in order not to hear it
+            const int length = (hit.step / kPageSteps + 1) * kPageSteps;
+            session().set(p_seqL, static_cast<float>(length));
+            ui.shell.showMessage("Length is now " + std::to_string(length) + " steps");
         }
         break;
     }
@@ -176,6 +182,54 @@ Tip StepGrid::tip(Point at) const {
     return {name + " locks", "",
             "Click, then turn any knob: the value applies to this step only. The number counts its locks. Right-click "
             "clears them."};
+}
+
+// --------------------------------------------------------------------------------------------------------- PageButtons
+
+int PageButtons::pageAt(Point at) const {
+    for (int page = 0; page < kPages; ++page)
+        if (bounds.column(page, kPages, 3).contains(at))
+            return page;
+    return -1;
+}
+
+void PageButtons::draw(Canvas& canvas, const DrawState& state) {
+    const Theme& theme = canvas.theme();
+    const int playing = session().isRunning() ? Telemetry::read(session().telemetry()->step) / kPageSteps : -1;
+    for (int page = 0; page < kPages; ++page) {
+        const Rect r = bounds.column(page, kPages, 3);
+        const bool open = page == grid_.page(), reached = page * kPageSteps < session().length();
+        const Rgb accent = theme.role(Role::Modulation);
+        DrawState own;
+        own.hovered = state.hovered && r.contains(hover_);
+        if (open)
+            canvas.fill(r, 6, accent);
+        else
+            drawControlFace(canvas, r, own);
+        canvas.textIn(r, std::to_string(page + 1),
+                      {Font::Bold, 12.5f,
+                       open      ? readableOn(accent)
+                       : reached ? theme.text
+                                 : theme.faintText,
+                       Align::Centre});
+        if (page == playing)
+            canvas.fill({r.x + 4, r.bottom() - 3.5f, r.w - 8, 2}, 1, open ? readableOn(accent) : accent);
+    }
+}
+
+void PageButtons::press(const Mouse& mouse) {
+    const int page = pageAt(mouse.at);
+    if (page >= 0)
+        grid_.openPage(page);
+}
+
+Tip PageButtons::tip(Point at) const {
+    const int page = pageAt(at);
+    if (page < 0)
+        return {};
+    return {
+        "Steps " + std::to_string(page * kPageSteps + 1) + " to " + std::to_string((page + 1) * kPageSteps), "",
+        "Shows these steps. Length sets how many of the 64 play. Adding a step here makes the sequence long enough."};
 }
 
 // ------------------------------------------------------------------------------------------------------------- StepBar

@@ -4,7 +4,11 @@
  */
 #pragma once
 #include "DistrhoPlugin.hpp"
+#include "core/Sequence.hpp"
 #include "dsp/Engine.hpp"
+#include <array>
+#include <memory>
+#include <mutex>
 
 START_NAMESPACE_DISTRHO
 
@@ -12,8 +16,8 @@ class ElastomerPlugin final : public Plugin {
 public:
     ElastomerPlugin();
 
-    /// For display only, see Telemetry.
-    const elasto::Telemetry& telemetry() const { return engine_.telemetry(); }
+    /// What the interface shares with the engine without going through the host.
+    elasto::LiveState& live() { return engine_.live(); }
 
 protected:
     // ---- information
@@ -27,7 +31,7 @@ protected:
 
     const char* getLicense() const override { return "MIT"; }
 
-    uint32_t getVersion() const override { return d_version(1, 1, 0); }
+    uint32_t getVersion() const override { return d_version(1, 2, 0); }
 
     // ---- parameters and state
     void initParameter(uint32_t index, Parameter& parameter) override;
@@ -38,6 +42,7 @@ protected:
     void setParameterValue(uint32_t index, float value) override { engine_.setParam(static_cast<int>(index), value); }
 
     void setState(const char* key, const char* value) override;
+    String getState(const char* key) const override;
 
     // ---- audio
     void activate() override { engine_.reset(); }
@@ -48,10 +53,20 @@ protected:
              uint32_t eventCount) override;
 
 private:
+    /// Brings the parts of the bank up to date that change in the engine: the current sequence and all sounds.
+    void refreshBank() const;
+
+    /// Passes parts of a sequence on to the engine. `parts` are bits of Sequence::Part.
+    void sendToEngine(int slot, unsigned parts);
+
     elasto::Transport readTransport() const;
     void handleMidi(const MidiEvent& event);
 
     elasto::Engine engine_;
+
+    mutable std::mutex bankMutex_; ///< hosts save and load from several threads; never taken by the audio thread
+    std::unique_ptr<elasto::SequenceBank> bank_ = std::make_unique<elasto::SequenceBank>();
+    std::array<std::array<bool, elasto::kUserTables>, elasto::kSequences> drawn_{}; ///< the engine has a drawn table
 
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ElastomerPlugin)
 };

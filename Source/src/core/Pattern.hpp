@@ -1,6 +1,6 @@
 /**
  * @file Pattern.hpp
- * @brief The 16-step sequence with per-step parameter locks, and its text form.
+ * @brief The steps of a sequence with per-step parameter locks, and its text form.
  */
 #pragma once
 #include "Params.hpp"
@@ -10,7 +10,9 @@
 
 namespace elasto {
 
-inline constexpr int kSteps = 16;
+inline constexpr int kPageSteps = 16; ///< steps shown at once
+inline constexpr int kPages = 4;
+inline constexpr int kSteps = kPages * kPageSteps;
 inline constexpr int kMaxStepNote = 36; ///< note offset range in semitones, both ways
 inline constexpr int kMaxRolls = 8;
 
@@ -56,14 +58,20 @@ struct Step {
 
     /// True if the step changes the sound, with or without a note.
     bool isActive() const { return trigger || locks.any(); }
+
+    /// True if nothing about the step was ever changed.
+    bool isUntouched() const {
+        return !isActive() && !slide && note == 0 && velocity == 100 && gate == 50 && rolls == 1;
+    }
 };
 
 /**
- * The sequence.
+ * The steps of one sequence.
  *
  * Text form, used in presets and host projects:
  *     trigger,note,velocity,gate,slide,rolls;key=value;key=value|next step|...
- * Lock values are in knob units. Unknown keys are skipped, so newer files still load.
+ * Untouched steps at the end are left out. Lock values are in knob units. Unknown keys are skipped, so newer files
+ * still load.
  */
 class Pattern {
 public:
@@ -74,7 +82,11 @@ public:
 
     const Step& operator[](int i) const { return steps_[static_cast<size_t>(i)]; }
 
-    bool anyTriggers() const;
+    /// Index of the first step that plays a note, or kSteps.
+    int firstTrigger() const;
+
+    /// True if any step does anything.
+    bool isEmpty() const;
 
 private:
     std::array<Step, kSteps> steps_;

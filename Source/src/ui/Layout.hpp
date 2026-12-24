@@ -5,7 +5,7 @@
  * The rules, in this order:
  *  1. Text never gets smaller than kSmallestScale of its normal size.
  *  2. If everything fits at that size, all panels are shown at once and grow with the window.
- *  3. Otherwise the panels are spread over 2, 4 or 10 pages, whichever needs the fewest pages.
+ *  3. Otherwise the panels are spread over 2, 5 or 10 pages, whichever needs the fewest pages.
  *  4. The on-screen keyboard is the first thing to go when height is short.
  */
 #pragma once
@@ -15,7 +15,7 @@
 
 namespace elasto::ui {
 
-enum class PanelId { OscA, Mix, OscB, Pitch, Volume, Filter, Effects, Lfos, Steps, Pad, Count };
+enum class PanelId { OscA, Mix, OscB, Pitch, Volume, Filter, Effects, Sequences, Lfos, Steps, Pad, Count };
 
 inline constexpr int kPanels = static_cast<int>(PanelId::Count);
 
@@ -35,7 +35,7 @@ struct Arrangement {
 };
 
 inline constexpr float kSmallestScale = 0.9f;
-inline constexpr float kFullWidth = 1240, kFullHeight = 856; ///< logical size at which every panel fits at once
+inline constexpr float kFullWidth = 1240, kFullHeight = 876; ///< logical size at which every panel fits at once
 
 /**
  * @param width, height  window size in device pixels

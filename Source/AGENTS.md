@@ -6,7 +6,7 @@ Elastomer is a C++17 wavetable synthesizer plugin (VST3, CLAP, standalone) built
 
 ```
 cmake -S . -B build -G Ninja && ninja -C build     # build
-cd build && ctest --output-on-failure              # test, about 5 seconds
+cd build && ctest --output-on-failure              # test, about 15 seconds
 build/elastomer_bench                              # CPU use per preset
 clang-format -i <changed files>
 ```
@@ -28,6 +28,8 @@ Work on sound or data only? Add `-DELASTOMER_PLUGIN=OFF` and skip the framework.
 - Keep dependencies pointing down: `plugin -> ui -> dsp -> core`.
 - Use normalised values (0..1) in audio code and knob units in presets and at the host.
 - Send edits through `Session`, never from a widget to the host.
+- Read current sounds from `LiveState::sounds` only. The copies in both banks may be old.
+- Wrap a new kind of user action in `Session::beginGesture`, or Undo joins it to the one before.
 - Use theme tokens instead of literal colors, and logical coordinates instead of pixels.
 - Write a test that fails before fixing a bug.
 - Give every new parameter a tooltip and a default that leaves old projects unchanged.
