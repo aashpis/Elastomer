@@ -13,7 +13,7 @@ All synthesis code, wavetables and presets are original. The Monomachine manual 
 |---|---|
 | Windows 10/11, 64-bit | Close your DAW, delete any older `Elastomer.vst3`, and copy the new folder to `C:\Program Files\Common Files\VST3`. CLAP hosts: copy `Elastomer.clap` to `C:\Program Files\Common Files\CLAP`. `Elastomer.exe` runs without a DAW. |
 | Linux, x86-64 | Copy `Elastomer.vst3` to `~/.vst3` and `Elastomer.clap` to `~/.clap`. |
-| macOS 10.15+ | Open the `Source` folder and double-click `build-mac.command`. It compiles VST3, CLAP and AU versions and installs them. It needs CMake and Apple's command line tools. No Mac? Push `Source` to a GitHub repository and the included workflow builds it (see the Actions tab). |
+| macOS 10.15+ | On GitHub, open **Actions**, pick the newest "Mac build" and download `Elastomer-macOS`. Unzip the plugins into `~/Library/Audio/Plug-Ins`: `.vst3` in `VST3`, `.clap` in `CLAP`, `.component` in `Components`. macOS blocks downloaded unsigned plugins until you run `xattr -dr com.apple.quarantine <plugin>` in Terminal. To build it yourself, run `build-mac.command` in the `Source` folder. It needs CMake and Apple's command line tools. |
 
 The files are unsigned, so Windows SmartScreen may warn about the standalone app the first time.
 

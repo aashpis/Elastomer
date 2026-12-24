@@ -11,6 +11,7 @@ You need CMake 3.15 or newer and **GCC or Clang**. MSVC does not work, because t
 | Linux build | `cmake -S . -B build -G Ninja && ninja -C build` |
 | Windows build from Linux | `cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw64.cmake && ninja -C build-win` |
 | Mac build and install | `./build-mac.command` |
+| Mac build without a Mac | Push to GitHub. `.github/workflows/build.yml` builds, tests and offers the plugins as a download |
 | All tests | `cd build && ctest --output-on-failure` |
 | Engine only, with sanitizers | `cmake -S . -B build-san -DELASTOMER_PLUGIN=OFF -DELASTOMER_SANITIZE=ON && cmake --build build-san` |
 | CPU benchmark | `build/elastomer_bench` |
@@ -189,9 +190,9 @@ To test display scaling on Linux, start the app with `DPF_SCALE_FACTOR=1.5`.
 
 ### Verified for 1.1.0, and not
 
-Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets in a small test host that copies how Live echoes values.
+Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets in a small test host that copies how Live echoes values. On Mac (macOS 15, Apple Silicon, built by GitHub): all tests, pluginval 8 and Apple's auval.
 
-Not verified: a real Windows PC, any real DAW, and Mac. The engine compiles for Mac, but the full plugin has not been built there. pluginval in Wine stops responding at its state restoration test. Versions 1.0.0 and 1.0.1 do the same.
+Not verified: a real Windows PC, any real DAW, and the Intel half of the Mac build. pluginval in Wine stops responding at its state restoration test. Versions 1.0.0 and 1.0.1 do the same.
 
 ## 8. Changes to DPF
 
