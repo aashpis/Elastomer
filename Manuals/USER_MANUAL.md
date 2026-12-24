@@ -13,7 +13,7 @@ Version 1.2.0
 3. Copy the new `Elastomer.vst3` folder there. For CLAP hosts, copy `Elastomer.clap` to `C:\Program Files\Common Files\CLAP`.
 4. Open your DAW. In Ableton Live, click **Rescan** in the plug-in settings if Elastomer doesn't appear.
 
-`Elastomer.exe` runs without a DAW. On Linux, copy the plugins to `~/.vst3` and `~/.clap`. On a Mac, run `build-mac.command` in the `Source` folder. It compiles the plugin and needs CMake and Apple's command line tools.
+`Elastomer.exe` runs without a DAW. On Linux, copy the plugins to `~/.vst3` and `~/.clap`. On a Mac, copy `Elastomer.vst3` to `~/Library/Audio/Plug-Ins/VST3`. The README explains how to get the Mac version and how to allow it to open.
 
 ### Make a first sound
 

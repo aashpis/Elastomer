@@ -11,7 +11,11 @@ permissions:
 
 jobs:
   mac:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false # one kind of machine is often busy
+      matrix:
+        machine: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 40
     defaults:
       run:
@@ -49,7 +53,7 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: Elastomer-macOS
+          name: Elastomer-macOS${{ matrix.machine == 'macos-15-intel' && '-built-on-Intel' || '' }}
           path: Source/out
           if-no-files-found: error
 
