@@ -219,9 +219,9 @@ To test display scaling on Linux, start the app with `DPF_SCALE_FACTOR=1.5`.
 
 ### Verified for 1.2.0, and not
 
-Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets, saving and reloading in a small test host that copies how Live echoes values. Projects were opened from 1.1.0 in 1.2.0 and back. On Mac (macOS 15, Apple Silicon, built by GitHub): all tests, pluginval 8 and Apple's auval.
+Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets, saving and reloading in a small test host that copies how Live echoes values. Projects were opened from 1.1.0 in 1.2.0 and back. On Mac (macOS 15, built by GitHub, on Apple Silicon and on Intel): all tests, pluginval 8 and Apple's auval.
 
-Not verified: a real Windows PC, any real DAW, and the Intel half of the Mac build. pluginval in Wine stops responding at its state restoration test. Earlier versions do the same.
+Not verified by automated tests: a real Windows PC and any real DAW. pluginval in Wine stops responding at its state restoration test. Earlier versions do the same.
 
 ## 8. Changes to DPF
 
