@@ -2,8 +2,8 @@
 
 A wavetable synth for elastic, plastic, metallic and bubbly sounds, built around the workflow of the Elektron Monomachine and SOPHIE's idea of a "monophonic, elastic, full frequency range morphing composition".
 
-- **Using it:** `Manuals/USER_MANUAL.md`
-- **Changing it:** `Manuals/DEVELOPER.md`, and `Source/AGENTS.md` for AI agents
+- **Using it:** `docs/USER_MANUAL.md`
+- **Changing it:** `docs/DEVELOPER.md`, and `AGENTS.md` for AI agents
 
 All synthesis code, wavetables and presets are original. The Monomachine manual was a reference for its parameter model. No firmware code or waveforms were extracted, because Elektron's licence forbids it. Elastomer is not affiliated with or endorsed by Elektron or SOPHIE's estate.
 
@@ -18,6 +18,13 @@ All synthesis code, wavetables and presets are original. The Monomachine manual 
 The files are unsigned, so Windows SmartScreen may warn about the standalone app the first time.
 
 ## Changes
+
+**1.3.0**
+- Song screen with 16 pads that show their steps, and an arranger: put sequences in order, repeat and transpose them, and loop or end.
+- Master chain with a three-band EQ, a compressor and a limiter that adds no delay. All off by default.
+- Choose sequences from your DAW with the new Sequence control, or with the 16 lowest keys.
+- Fixed: after loading an older project in a VST3 host, the host could be told values the plugin didn't have.
+- Projects from earlier versions sound the same.
 
 **1.2.0**
 - 16 sequences of up to 64 steps, each with its own complete sound and drawn waves. Launch them like clips: at once, on the next step, beat or bar, or when the current one ends.

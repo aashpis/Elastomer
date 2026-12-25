@@ -1,6 +1,6 @@
 # Elastomer user manual
 
-Version 1.2.0
+Version 1.3.0
 
 ![Elastomer in light mode](images/light.png)
 
@@ -26,6 +26,8 @@ Presets under **Sequences** play steps. Hold one low key to hear them.
 
 ## The window
 
+**Sound** and **Song** at the top switch between two screens. Sound is for designing sounds and writing steps. Song is for playing sequences, arranging them and finishing the mix.
+
 Drag the bottom right corner to resize. Text and lines are redrawn at every size, so they stay sharp. When the window is too small to show everything at a readable size, the panels move to pages with tabs at the top.
 
 | To do this | Do this |
@@ -37,7 +39,7 @@ Drag the bottom right corner to resize. Text and lines are redrawn at every size
 | See what it does | Rest the mouse on it |
 | See its exact value | Rest the mouse on it, or start dragging |
 | Close a menu or Settings | Press Esc or click outside it |
-| Undo or redo | Ctrl+Z or Ctrl+Shift+Z (Cmd on a Mac), or the arrow buttons in the sequence row |
+| Undo or redo | Ctrl+Z or Ctrl+Shift+Z (Cmd on a Mac), or the arrow buttons beside the sequences |
 
 A small dot moving around a knob shows where an envelope, LFO or the pad is pushing it.
 
@@ -135,7 +137,7 @@ Elastomer holds 16 sequences, shown as a row of slots. One plays at a time, and 
 
 ![The sequence row and the steps](images/sequences.png)
 
-Each sequence remembers everything: its steps, a complete sound with every knob, and its own drawn waves. Turning a knob changes only the sequence that is playing. Pad positions, tempo, sequencer mode, **Latch**, **Root** and **Launch** are shared by all of them.
+Each sequence remembers everything: its steps, a complete sound with every knob, and its own drawn waves. Turning a knob changes only the sequence that is playing. Pad positions, tempo, sequencer mode, **Latch**, **Root**, **Launch** and the master chain are shared by all of them.
 
 ### Play and switch
 
@@ -197,6 +199,43 @@ After that you can go on browsing with the arrows. The presets take the same pla
 
 Automation from your DAW always goes to the sequence that is playing and changes its sound. A sequence that takes over starts with its own settings, until the automation moves again.
 
+## Song
+
+![The Song screen](images/song.png)
+
+The pads are the same 16 sequences as on the Sound screen, with a view of their steps. Click one to play it.
+
+### Arrange
+
+1. Click **+** in the arranger and pick a sequence. Add more the same way.
+2. Click a block to set its **Repeats** and **Transpose** below. Drag a block to move it.
+3. Click **Play arrangement**. In **Key** mode, hold a key. In **Host** mode it plays along with your song.
+
+When a block ends, the next one begins. With **Loop** on, the arrangement starts again after the last block. With Loop off, it stops there.
+
+- Blocks last as long as the sequence, times its repeats. If you change the length or rate of a sequence, its blocks change too.
+- In Host mode the arrangement starts at beat 1 of your song, and jumping to another place in the song lands on the right block and step.
+- A sequence without steps is a pause of the same length. If you delete a sequence that is still in the arrangement, its block becomes a bar of silence.
+- If you click a pad while the arrangement plays, you take over by hand. Click **Play arrangement** to hand control back.
+
+### Control it from your DAW
+
+- **Sequence** is a control you can automate. Set it to a number from 1 to 16 and that sequence takes over when **Launch** says so. In Ableton Live, click **Configure** on the device, then click a pad: Sequence appears in the list. You can then automate it in clips or in the arrangement.
+- **Launch keys** turns the 16 lowest keys, C-2 to D#-1, into buttons for sequences 1 to 16. They make no sound of their own.
+- **Play Arrangement** can be automated as well. While the arrangement plays, it has priority over the other two.
+
+### Master chain
+
+These three work on everything Elastomer plays, and they are the same for all sequences. All are off at first.
+
+| Part | What it does |
+|---|---|
+| Master EQ | Raises or lowers lows, mids and highs by up to 12 dB. Drag the round handles, or use the knobs. Double-click a handle to make it flat |
+| Master compressor | Evens out the level above **Threshold**. A slow **Attack** keeps hits punchy, a short **Release** pumps. **Mix** blends the untouched sound back in |
+| Master limiter | Keeps peaks below **Ceiling**. Raise **Gain** to make everything louder. It adds no delay |
+
+They affect Elastomer only, not the rest of your song.
+
 ## Recipes
 
 Start from the **Init** preset each time.
@@ -212,7 +251,7 @@ Start from the **Init** preset each time.
 
 ## Saving
 
-Your DAW saves all sequences with the project, including sounds, steps and drawn waves. To use one elsewhere, click **Save** to write it to an `.elasto` file. **Save all sequences** in the slot's menu writes the whole set to an `.elastoset` file. **Open** reads both.
+Your DAW saves everything with the project: all sequences with their sounds, steps and drawn waves, the arrangement and the master chain. To use one elsewhere, click **Save** to write it to an `.elasto` file. **Save all sequences** in the slot's menu writes the whole set and its arrangement to an `.elastoset` file. **Open** reads both.
 
 Projects and files from versions 1.0 and 1.1 open as a single sequence.
 
@@ -227,7 +266,9 @@ Projects and files from versions 1.0 and 1.1 open as a single sequence.
 | A knob changes only one step | A step is selected. Click **Done** |
 | Steps play when you expect a note | Set the sequencer to **Off**, or switch to a sequence without steps |
 | Another sequence doesn't start right away | It waits for the moment set by **Launch** |
-| A sequence doesn't stop | Turn off **Latch** |
+| A sequence doesn't stop | Turn off **Latch**. In Host mode, stop the song or turn off **Play arrangement** |
+| Sequences change by themselves | Turn off **Play arrangement**, and look for automation of **Sequence** in your DAW |
+| The lowest keys make no sound | Turn off **Launch keys** |
 | Typing a name does nothing | Some DAWs keep the keyboard to themselves. Click one of the suggested names |
 | Presets don't appear in the DAW's browser | They are in the menu at the top of Elastomer's own window |
 | The CPU load is high | Lower Unison, or use Mono instead of Poly. Turn on **Fewer screen updates**, or close the window |

@@ -51,11 +51,14 @@ The include root is `src`, so includes read `"core/Params.hpp"`. Dependencies on
 | Order of the effects | `dsp/effects/EffectsChain.cpp` |
 | Notes, voice stealing, latch, recording, sleeping | `dsp/Engine.cpp` |
 | Step timing and launches | `dsp/Sequencer.cpp` |
+| Which block of the arrangement plays when | `core/Song.hpp` (`placeInSong`), `Engine::followSong` |
+| Master EQ, compressor and limiter | `dsp/effects/Master.cpp` |
 | What a sequence stores, project and file format | `core/Sequence.cpp` |
 | What the interface and the engine share | `dsp/LiveState.hpp` |
 | Colors and schemes | `ui/Theme.cpp` |
 | Which panels appear at which window size | `ui/Layout.cpp` |
-| Contents of a panel | `ui/Panel.cpp` |
+| Contents of a panel | `ui/Panel.cpp`; the slots in `ui/SequencePanels.cpp`, the Song screen in `ui/SongPanels.cpp` |
+| The row of blocks | `ui/BlockLane.cpp` |
 | Knobs, selectors, buttons | `ui/Controls.cpp` |
 | Mouse, keyboard, redrawing | `ui/ElastomerUI.cpp` |
 | What an edit does, locks, loading presets, Mutate | `ui/Session.cpp` |
@@ -89,15 +92,25 @@ Storing `current` switches at once. Storing `queued` lets the audio thread switc
 
 The host doesn't notice an automatic switch, so its parameter values are out of date until playback stops or the user grabs a knob. Then `Session::informHost` makes it read them again. Doing that at every switch would be expensive in some hosts.
 
+### Arrangement
+
+A `Song` is a list of blocks: slot, repeats, transposition. It belongs to the `SequenceBank` and is stored as a `song=` line at the top of its text, which 1.2 ignores.
+
+`placeInSong` maps a position in quarter notes to a block. It depends on nothing else, so playing from the start and jumping give the same result. `Engine::followSong` asks it once per chunk and calls `Sequencer::enter` when the block, or its start, is a different one. Repeats need no work, because the sequencer repeats from the start of the block anyway.
+
+`Engine::playsSong` says who is in charge. While it is true, `LiveState::queued` is discarded. The parameter `seqN` ("Sequence") is not a stored value: writing it calls `LiveState::request`, and reading it returns the sequence that plays or is about to.
+
 ### Audio
 
 `Engine::process` works in chunks of at most 16 samples (`kChunk`). Settings are read once per chunk, and `Ramp` interpolates levels and frequencies inside it. Voices run at twice the sample rate, and `HalfBand` brings them back down. The shared effects run at the normal rate.
 
-Per chunk: smooth the knobs, switch sequences if one is due, advance the sequencer, render the active voices, decimate, run the effects.
+Per chunk: smooth the knobs, switch sequences if one is due, advance the sequencer, render the active voices, decimate, run the effects, run the master chain.
 
 Each voice builds its own list of values for every chunk: knobs, then step locks (first voice only), then a knob being recorded, then velocity, pad and mod wheel, then the LFOs in order. That is why LFO 1 can modulate LFOs 2 and 3.
 
 The shared effects use the values of the **lead voice**, the one started last.
+
+The master chain uses the knobs directly, because it belongs to the instrument. Each part returns its input unchanged, bit by bit, while it is off. The limiter deliberately has no lookahead: enabling `DISTRHO_PLUGIN_WANT_LATENCY` would insert a parameter before all others in the VST3, and every automation lane in existing projects would point to the wrong control.
 
 ### Threads
 
@@ -120,9 +133,9 @@ The shared effects use the values of the **lead voice**, the one started last.
 
 ### Interface
 
-`Layout.cpp` holds four plans, from everything on one page to one panel per page. `arrange()` takes the first plan whose minimum sizes fit. Coordinates are logical. Drawing is scaled by `Arrangement::scale`, which includes the display's own scaling and never drops below 0.9 times the chosen text size. Everything is vector graphics, and `Canvas` snaps edges to whole pixels.
+There are two screens, Sound and Song. For each, `Layout.cpp` holds a list of plans, from everything on one page to one panel per page. `arrange()` takes the first plan whose minimum sizes fit. Coordinates are logical. Drawing is scaled by `Arrangement::scale`, which includes the display's own scaling and never drops below 0.9 times the chosen text size. Everything is vector graphics, and `Canvas` snaps edges to whole pixels.
 
-Widgets never talk to the host. They call `Session`, which decides whether an edit is a knob change or a step lock and passes it on through `HostLink`. Menus, messages and file windows go through `Shell`. The tests replace `HostLink` with a fake.
+Widgets never talk to the host. They call `Session`, which decides whether an edit is a knob change or a step lock and passes it on through `HostLink`. Menus, messages and file windows go through `Shell`. When another sequence takes over, the window ends the current drag unless the widget's `isShared()` says that it has nothing to do with the sequence. The tests replace `HostLink` with a fake.
 
 `Theme` derives every shade from the 11 colors in a `Palette`. Use the tokens (`theme.softText`, `theme.role(Role::Filter)`), never literal colors.
 
@@ -181,7 +194,7 @@ Add an entry to `colorSchemes()` in `Theme.cpp` with a light and a dark palette.
 
 ### Add a panel
 
-Add it to `PanelId`, write a `Panel` subclass, return it from `makePanel`, and place it in **every** plan in `Layout.cpp`. `test_ui` fails if a plan forgets it or panels overlap.
+Add it to `PanelId`, write a `Panel` subclass, return it from `makePanel`, and place it in **every** plan of one screen in `Layout.cpp`. `test_ui` fails if a plan forgets it or panels overlap.
 
 ### Add a setting
 
@@ -193,10 +206,11 @@ Start by reproducing the problem in a test. `tests/test_dsp.cpp` has a `Rig` tha
 
 | Symptom | Likely place | How to check |
 |---|---|---|
-| Presets or menus don't take effect in one DAW | How that host echoes values. See patches 2, 3 and 6 in section 8 | `Session::sendSequence` |
+| Presets or menus don't take effect in one DAW | How that host echoes values. See patches 2, 3, 6 and 7 in section 8 | `Session::sendSequence` |
 | Hanging note | `Engine::followPlayStyle`, `Sequencer::relaunch`, `HeldNotes` | "Switching modes" and "Nothing hangs" tests |
 | A setting ends up in the wrong sequence | Something stores a value without going through `Engine::setParam` | "Automation always reaches" test |
 | A sequence starts at the wrong moment | `Sequencer::isDue`, `relaunch` | "A queued sequence takes over" test |
+| The arrangement plays the wrong block, or starts it twice | `placeInSong`, and the comparison in `Engine::followSong` | "Every moment of an arrangement" and "In Host mode the arrangement" tests |
 | Loading a project is slow | Tables rendered without need | `ElastomerPlugin::sendToEngine` |
 | Clicks | A value that jumps between chunks | Look for a missing `Ramp` or `Memo` reset |
 | Sound cut off or late | Sleeping too early | `kLongestTail`, `quietSamples_` |
@@ -217,9 +231,9 @@ Before a release, run:
 
 To test display scaling on Linux, start the app with `DPF_SCALE_FACTOR=1.5`.
 
-### Verified for 1.2.0, and not
+### Verified for 1.3.0, and not
 
-Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets, saving and reloading in a small test host that copies how Live echoes values. Projects were opened from 1.1.0 in 1.2.0 and back. On Mac (macOS 15, built by GitHub, on Apple Silicon and on Intel): all tests, pluginval 8 and Apple's auval.
+Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets, saving and reloading in a small test host that copies how Live echoes values. Projects from 1.1.0 and 1.2.0 were opened in 1.3.0, and one from 1.3.0 in 1.2.0. On Mac (macOS 15, built by GitHub, on Apple Silicon and on Intel): all tests, pluginval 8 and Apple's auval.
 
 Not verified by automated tests: a real Windows PC and any real DAW. pluginval in Wine stops responding at its state restoration test. Earlier versions do the same.
 
@@ -233,6 +247,7 @@ Not verified by automated tests: a real Windows PC and any real DAW. pluginval i
 4. **Pitch bend** (`DistrhoPluginVST3.cpp`): rests at the center, and fully up no longer wraps to fully down. Controllers 120 to 127 arriving as parameters are ignored, because they would silence notes.
 5. **Display scaling** (`DistrhoUI.cpp`, `win.c`): on Windows, the DPI of the actual window is used instead of a value for the whole process.
 6. **Values the plugin changed itself** (`DistrhoPluginVST3.cpp`): incoming values are compared with what the plugin has now, not with the last value the host sent. Otherwise a value that matches the previous sequence would be skipped.
+7. **Values after loading** (`DistrhoPluginVST3.cpp`): once a project is loaded, the framework's copy of all values is read from the plugin again. Older projects do not mention newer parameters, and the host would be told values the plugin does not have.
 
 One DPF habit is handled in our code: a new interface starts with the unscaled default size. `ElastomerUI::followWindowSize` corrects that. Without it, scaled displays look blurred.
 
