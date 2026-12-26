@@ -48,6 +48,9 @@ public:
     /// Gives the instrument another arrangement.
     void setSong(std::unique_ptr<Song> song);
 
+    /// Loads and switches the effects in the slots. Only slots that changed are touched.
+    void setRack(const Rack& rack);
+
     /// Sounds, sequence selection, recording and display data.
     LiveState& live() { return live_; }
 
@@ -144,7 +147,9 @@ private:
                sequencerMode() != SequencerMode::Off;
     }
 
-    bool hasNotes() const { return firstTrigger_ < targetChoice(p_seqL); } ///< of the playing sequence
+    bool hasNotes() const { return stepOrder(playing_).playsAny(triggers_); } ///< of the playing sequence
+
+    StepOrder stepOrder(int slot) const { return live_.sounds.stepOrder(slot); }
 
     /// True if the sequencer keeps running without a key.
     bool isLatched() const {
@@ -176,14 +181,15 @@ private:
     TableSet tables_{};
     std::unique_ptr<Song> song_ = std::make_unique<Song>();
     Handoff<Song> songBox_;
+    Rack rack_; ///< as last loaded; belongs to the control thread
 
     // playing
     std::array<Voice, kVoices> voices_;
     HeldNotes held_;
     Sequencer sequencer_;
     FreeLfoClock lfoClock_;
-    int playing_ = 0;           ///< the sequence that sounds; follows LiveState::current
-    int firstTrigger_ = kSteps; ///< of the playing sequence; kSteps if it has none
+    int playing_ = 0;       ///< the sequence that sounds; follows LiveState::current
+    uint64_t triggers_ = 0; ///< steps with a note in the playing sequence
     bool wasStepped_ = false, songWasPlaying_ = false;
     int lastKey_ = -1;     ///< root for a latched sequence, or -1 for the Root parameter
     int recordedKey_ = -1; ///< key being recorded
@@ -202,7 +208,7 @@ private:
 
     // output
     std::array<Decimator, 2> decimators_;
-    EffectsChain effects_;
+    EffectsChain effects_; ///< its rack is also reached by control threads
     MasterChain master_;
     int quietSamples_ = 0; ///< since the output was last audible; enough of them put the engine to sleep
     float peakLeft_ = 0, peakRight_ = 0;

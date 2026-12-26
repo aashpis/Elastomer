@@ -49,6 +49,12 @@ The include root is `src`, so includes read `"core/Params.hpp"`. Dependencies on
 | Envelopes and pitch gestures | `dsp/Envelope.cpp` |
 | Order of processing inside a voice | `dsp/Voice.cpp` |
 | Order of the effects | `dsp/effects/EffectsChain.cpp` |
+| Names, knobs and help of the effects for slots | `core/Rack.cpp` |
+| The sound of an effect for slots | one file each in `dsp/rack/` |
+| Loading, fading and exchanging them | `dsp/rack/EffectRack.cpp` |
+| Which steps play, in which order | `StepOrder` in `core/Pattern.hpp` |
+| Reading typed values, and the messages about them | `core/ValueText.cpp` |
+| The computer keyboard as a piano | `ui/NoteKeys.cpp` |
 | Notes, voice stealing, latch, recording, sleeping | `dsp/Engine.cpp` |
 | Step timing and launches | `dsp/Sequencer.cpp` |
 | Which block of the arrangement plays when | `core/Song.hpp` (`placeInSong`), `Engine::followSong` |
@@ -57,7 +63,7 @@ The include root is `src`, so includes read `"core/Params.hpp"`. Dependencies on
 | What the interface and the engine share | `dsp/LiveState.hpp` |
 | Colors and schemes | `ui/Theme.cpp` |
 | Which panels appear at which window size | `ui/Layout.cpp` |
-| Contents of a panel | `ui/Panel.cpp`; the slots in `ui/SequencePanels.cpp`, the Song screen in `ui/SongPanels.cpp` |
+| Contents of a panel | `ui/Panel.cpp`; the sequence slots in `ui/SequencePanels.cpp`, the Song screen in `ui/SongPanels.cpp`, the effect slots in `ui/SlotPanel.cpp` |
 | The row of blocks | `ui/BlockLane.cpp` |
 | Knobs, selectors, buttons | `ui/Controls.cpp` |
 | Mouse, keyboard, redrawing | `ui/ElastomerUI.cpp` |
@@ -100,6 +106,22 @@ A `Song` is a list of blocks: slot, repeats, transposition. It belongs to the `S
 
 `Engine::playsSong` says who is in charge. While it is true, `LiveState::queued` is discarded. The parameter `seqN` ("Sequence") is not a stored value: writing it calls `LiveState::request`, and reading it returns the sequence that plays or is about to.
 
+### Effect slots
+
+A `Rack` says which `EffectType` each of the four slots holds and whether it is on. It belongs to the `SequenceBank` and is stored as a `rack=` line, which older versions ignore. The knobs are ordinary parameters (`s1k1` to `s4k8`), so locks, sequences, modulation, automation and saving need nothing special.
+
+`EffectInfo` describes the knobs of an effect with the same `ParamInfo` as real parameters. In the interface, always ask `Session::info(param)` instead of `paramInfo(param)`: for a slot's knob it returns the description from the loaded effect.
+
+`EffectRack::load` creates and prepares the effect on the calling thread and passes it through a `Handoff`. The audio thread fades the old one out, takes the new one and fades it in. While it fades out, the old effect keeps the knob values it had, because the parameters already belong to its successor. Send the rack before the knobs for the same reason.
+
+### Sections
+
+`sec2` to `sec4` switch steps 17 to 64 in groups of 16. `StepOrder` is the only place that knows which steps play: the sequencer counts from 0 to `count() - 1` and asks `at()` for the step. Never compare a step with the length directly.
+
+### Feedback while recording
+
+A turned knob is written into the steps, not into the sound, so `sound_` doesn't change. `Session::value` therefore returns the held value (`LiveState::touched`) or the lock that sounds (`Telemetry::lockedStep`) while recording runs.
+
 ### Audio
 
 `Engine::process` works in chunks of at most 16 samples (`kChunk`). Settings are read once per chunk, and `Ramp` interpolates levels and frequencies inside it. Voices run at twice the sample rate, and `HalfBand` brings them back down. The shared effects run at the normal rate.
@@ -133,7 +155,7 @@ The master chain uses the knobs directly, because it belongs to the instrument. 
 
 ### Interface
 
-There are two screens, Sound and Song. For each, `Layout.cpp` holds a list of plans, from everything on one page to one panel per page. `arrange()` takes the first plan whose minimum sizes fit. Coordinates are logical. Drawing is scaled by `Arrangement::scale`, which includes the display's own scaling and never drops below 0.9 times the chosen text size. Everything is vector graphics, and `Canvas` snaps edges to whole pixels.
+There are three screens: Sound, Effects and Song. For each, `Layout.cpp` holds a list of plans, from everything on one page to one panel per page. `arrange()` takes the first plan whose minimum sizes fit. Coordinates are logical. Drawing is scaled by `Arrangement::scale`, which includes the display's own scaling and never drops below 0.9 times the chosen text size. Everything is vector graphics, and `Canvas` snaps edges to whole pixels.
 
 Widgets never talk to the host. They call `Session`, which decides whether an edit is a knob change or a step lock and passes it on through `HostLink`. Menus, messages and file windows go through `Shell`. When another sequence takes over, the window ends the current drag unless the widget's `isShared()` says that it has nothing to do with the sequence. The tests replace `HostLink` with a fake.
 
@@ -182,11 +204,18 @@ Step text: steps are separated by `|`. A step is `trigger,note,velocity,gate,sli
 
 ### Add an effect
 
-1. Declare the class in `Effects.hpp` and write it in its own `.cpp`. Copy the shape of `BellEq`: `reset()`, `process(audio, ..., sampleRate)`, an early return when it is off, and `Ramp` for anything that would click.
+1. For a fixed effect. Declare the class in `Effects.hpp` and write it in its own `.cpp`. Copy the shape of `BellEq`: `reset()`, `process(audio, ..., sampleRate)`, an early return when it is off, and `Ramp` for anything that would click.
 2. Add it to `EffectsChain` in `prepare`, `reset` and `process`.
 3. Add the file to `CMakeLists.txt`.
 4. Add its parameters, then a group in `EffectsPanel`.
 5. If it can ring longer than the reverb, raise `kLongestTail` in `Engine.cpp`. Otherwise the engine may sleep too early.
+
+### Add an effect for the slots
+
+1. Append it to `EffectType` in `core/Rack.hpp`, never in the middle, and describe it in `Rack.cpp`. Its key is stored in projects and must not change. Order the knobs so that the five most useful to modulate come first. `Mix` is always the last.
+2. Write a `SlotEffect` in `src/dsp/rack/` and return it from `makeEffect`. `process` replaces the sound with the pure effect. Mix, fading and switching happen outside.
+3. Don't delay the dry sound, because nobody compensates for it.
+4. Add the file to `CMakeLists.txt`. The tests in `test_dsp` try every effect with random knobs, silence and all sample rates.
 
 ### Add a color scheme
 
@@ -194,7 +223,7 @@ Add an entry to `colorSchemes()` in `Theme.cpp` with a light and a dark palette.
 
 ### Add a panel
 
-Add it to `PanelId`, write a `Panel` subclass, return it from `makePanel`, and place it in **every** plan of one screen in `Layout.cpp`. `test_ui` fails if a plan forgets it or panels overlap.
+Add it to `PanelId`, write a `Panel` subclass, return it from `makePanel`, and place it in **every** plan of one screen in `Layout.cpp` (the built-in effects are the only panel on two screens). `test_ui` fails if a plan forgets it or panels overlap.
 
 ### Add a setting
 
@@ -212,6 +241,11 @@ Start by reproducing the problem in a test. `tests/test_dsp.cpp` has a `Rig` tha
 | A sequence starts at the wrong moment | `Sequencer::isDue`, `relaunch` | "A queued sequence takes over" test |
 | The arrangement plays the wrong block, or starts it twice | `placeInSong`, and the comparison in `Engine::followSong` | "Every moment of an arrangement" and "In Host mode the arrangement" tests |
 | Loading a project is slow | Tables rendered without need | `ElastomerPlugin::sendToEngine` |
+| An effect in a slot clicks when it changes | `EffectRack::process` | "does not click" test |
+| Steps are skipped or repeated | `StepOrder` | "Sections" tests |
+| A knob stands still while recording | `Session::recorded` | "While recording" test |
+| A typed value is refused | `parseValue` in `ValueText.cpp` | "Typed values" tests |
+| A key hangs in the standalone app | `NoteKeys`, `ElastomerUI::uiFocus` | "The computer keyboard" test |
 | Clicks | A value that jumps between chunks | Look for a missing `Ramp` or `Memo` reset |
 | Sound cut off or late | Sleeping too early | `kLongestTail`, `quietSamples_` |
 | Silence or full-scale noise | NaN or unstable filter | The random-settings test, with sanitizers on |
@@ -231,9 +265,9 @@ Before a release, run:
 
 To test display scaling on Linux, start the app with `DPF_SCALE_FACTOR=1.5`.
 
-### Verified for 1.3.0, and not
+### Verified for 1.4.0, and not
 
-Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets, saving and reloading in a small test host that copies how Live echoes values. Projects from 1.1.0 and 1.2.0 were opened in 1.3.0, and one from 1.3.0 in 1.2.0. On Mac (macOS 15, built by GitHub, on Apple Silicon and on Intel): all tests, pluginval 8 and Apple's auval.
+Verified: all tests on Linux and in Wine, address, undefined-behaviour and thread sanitizers, pluginval 10 and clap-validator on Linux, clap-validator in Wine, and presets, saving and reloading in a small test host that copies how Live echoes values. A project from 1.3.0 was opened in 1.4.0, and all factory presets render bit for bit as in 1.3.0. On Mac (macOS 15, built by GitHub, on Apple Silicon and on Intel): all tests, pluginval 8 and Apple's auval.
 
 Not verified by automated tests: a real Windows PC and any real DAW. pluginval in Wine stops responding at its state restoration test. Earlier versions do the same.
 

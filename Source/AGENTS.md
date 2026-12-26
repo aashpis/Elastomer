@@ -29,6 +29,8 @@ Work on sound or data only? Add `-DELASTOMER_PLUGIN=OFF` and skip the framework.
 - Keep dependencies pointing down: `plugin -> ui -> dsp -> core`.
 - Use normalised values (0..1) in audio code and knob units in presets and at the host.
 - Send edits through `Session`, never from a widget to the host.
+- Ask `Session::info(param)` for names and units in the interface. Knobs of effect slots are named by the loaded effect.
+- Ask `StepOrder` which steps play. The length alone is not enough.
 - Read current sounds from `LiveState::sounds` only. The copies in both banks may be old.
 - Wrap a new kind of user action in `Session::beginGesture`, or Undo joins it to the one before.
 - Use theme tokens instead of literal colors, and logical coordinates instead of pixels.

@@ -5,8 +5,8 @@ namespace elasto::ui {
 namespace {
 
 constexpr float kButtonHeight = 27, kWordmarkWidth = 162, kWordmarkSize = 21;
-constexpr float kWordmarkFrom = 860, kScopeFrom = 1110; ///< header widths from which these are shown
-constexpr float kSwitchWidth = 116;
+constexpr float kWordmarkFrom = 860, kScopeFrom = 1160; ///< header widths from which these are shown
+constexpr float kSwitchWidth = 172;
 
 } // namespace
 
@@ -112,7 +112,7 @@ void Header::setBounds(const Rect& bounds) {
 
 void Header::placeScreenSwitch(const Rect& bounds, int current) {
     screens_->bounds = (bounds.empty() ? switch_ : bounds).inset(3);
-    screens_->setPages({"Sound", "Song"}, current);
+    screens_->setPages({"Sound", "Effects", "Song"}, current);
 }
 
 void Header::drawFrame(Canvas& canvas) const {

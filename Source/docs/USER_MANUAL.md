@@ -1,6 +1,6 @@
 # Elastomer user manual
 
-Version 1.3.0
+Version 1.4.0
 
 ![Elastomer in light mode](images/light.png)
 
@@ -26,7 +26,11 @@ Presets under **Sequences** play steps. Hold one low key to hear them.
 
 ## The window
 
-**Sound** and **Song** at the top switch between two screens. Sound is for designing sounds and writing steps. Song is for playing sequences, arranging them and finishing the mix.
+The switch at the top opens three screens:
+
+- **Sound** is for designing sounds and writing steps.
+- **Effects** is for loading effects into four slots.
+- **Song** is for playing sequences, arranging them and finishing the mix.
 
 Drag the bottom right corner to resize. Text and lines are redrawn at every size, so they stay sharp. When the window is too small to show everything at a readable size, the panels move to pages with tabs at the top.
 
@@ -34,14 +38,34 @@ Drag the bottom right corner to resize. Text and lines are redrawn at every size
 |---|---|
 | Change a control | Drag up or down, or scroll |
 | Change it finely | Hold Shift while dragging |
-| Reset it | Double-click a knob or bar |
-| Remove a step lock | Right-click the control. Without a lock, this resets it |
+| Type a value | Double-click a knob or bar |
+| Reset it | Right-click it |
+| Remove a step lock | Right-click the control while the step is selected |
 | See what it does | Rest the mouse on it |
 | See its exact value | Rest the mouse on it, or start dragging |
 | Close a menu or Settings | Press Esc or click outside it |
 | Undo or redo | Ctrl+Z or Ctrl+Shift+Z (Cmd on a Mac), or the arrow buttons beside the sequences |
 
 A small dot moving around a knob shows where an envelope, LFO or the pad is pushing it.
+
+### Type a value
+
+Double-click a knob, a bar or the small graph of a step. Type a number in the unit shown and press Enter. You can leave the unit out, or use another one that fits: `1.5 kHz` and `1500` are the same.
+
+If the value is too high or too low, nothing changes, and the window tells you which values work. **Default** sets the usual value. Some DAWs keep the keyboard to themselves. Then click the number keys in the window.
+
+### Play with the computer keyboard
+
+This works in the standalone app. In a DAW, use the DAW's own keyboard feature.
+
+| Keys | What they do |
+|---|---|
+| A S D F G H J K L ; | White keys |
+| W E T Y U O P | Black keys |
+| Z, X | One octave down or up |
+| C, V | Play softer or harder |
+
+The letters are shown on the piano at the bottom. They follow the American layout, so a few are in other places on other keyboards.
 
 ### Settings
 
@@ -61,7 +85,7 @@ These choices apply to every Elastomer on your computer. They are not part of a 
 
 ## How a sound is made
 
-Oscillators A and B and noise go through the filter, then drive, volume and downsampling. After that come the shared effects: body, EQ, flanger, squash, delay, reverb and clip. The sub joins after the filter, so the low end stays solid while the filter moves.
+Oscillators A and B and noise go through the filter, then drive, volume and downsampling. After that come the shared effects: body, EQ, flanger, squash, your four effect slots, delay, reverb and clip. The sub joins after the filter, so the low end stays solid while the filter moves.
 
 ### Oscillator A and B
 
@@ -121,6 +145,37 @@ The **wave envelope** pushes Position at the start of each note. **To A** and **
 | Squash | A three-band compressor that lifts quiet detail and holds down peaks |
 | Clip | Pushes the final sound into a clipper for loudness and edge |
 
+## Effect slots
+
+![The Effects screen](images/effects.png)
+
+These four slots are empty at first and use no CPU until you load something.
+
+1. Open **Effects** and click an effect in a slot.
+2. Turn its knobs. You can lock them per step, record them and automate them like any other control. LFOs, velocity and the pad can move the first five of each slot.
+3. Use the arrows to change the order. Sound passes through slots 1 to 4.
+
+The menu beside the slot's name loads another effect or empties the slot. **On** switches the effect off without losing its settings.
+
+| Effect | What it does |
+|---|---|
+| Vowel filter | Makes anything speak, from A to U. **Size** goes from giant to doll, and **Follow** lets louder sounds move the vowel |
+| Frequency shifter | Moves every frequency by the same amount, which turns tones into metal and clangs |
+| Comb | A resonator that rings like a string or pipe, tuned to the note you play |
+| Stutter | Catches a slice and repeats it in time. Set **Active** to Off, then lock it to On for single steps |
+| Chorus | Thickens the sound with moving copies |
+| Phaser | Sweeps soft notches through the sound |
+| Transient shaper | Makes hits sharper or softer, and tails longer or shorter |
+| Stereo widener | Widens the sound and keeps the low end in the middle |
+| Delay | A second echo with its own time. Lock **Send** for echoes on single steps |
+| Reverb | A second room |
+
+All sequences share the loaded effects, so echoes don't break off when the sequence changes. Each sequence has its own knob settings for them. Loading another effect gives its knobs the usual settings in every sequence. Undo brings the old ones back.
+
+In your DAW, these knobs are called **Slot 1 Knob 1** to **Slot 4 Knob 8**, because DAWs need fixed names.
+
+## Movement
+
 ### LFOs
 
 Each of the three LFOs moves the control you choose at the top. **Speed** follows the tempo, and the multiplier beside the shape makes it up to 256 times faster. **Interlace** chops the movement on and off.
@@ -137,7 +192,7 @@ Elastomer holds 16 sequences, shown as a row of slots. One plays at a time, and 
 
 ![The sequence row and the steps](images/sequences.png)
 
-Each sequence remembers everything: its steps, a complete sound with every knob, and its own drawn waves. Turning a knob changes only the sequence that is playing. Pad positions, tempo, sequencer mode, **Latch**, **Root**, **Launch** and the master chain are shared by all of them.
+Each sequence remembers everything: its steps, a complete sound with every knob, and its own drawn waves. Turning a knob changes only the sequence that is playing. The length and rate belong to it too. Pad positions, tempo, sequencer mode, **Latch**, **Root**, **Launch** and the master chain are shared by all of them.
 
 ### Play and switch
 
@@ -159,9 +214,15 @@ One voice can be a different instrument on every step. Load **One Voice Kit** an
 1. Click the large step buttons to place notes. This turns the sequencer on in **Key** mode.
 2. Hold a key. The steps play and follow the key you hold.
 3. Drag the small graph above a step to change its note.
-4. For more than 16 steps, open page 2, 3 or 4 and add a step there. **Double the length** in the slot's menu repeats what you have.
+4. For more than 16 steps, use the sections described below. **Double the length** in the slot's menu repeats what you have.
 
 Right-click a step to slide into it, and scroll on it to add rolls.
+
+### Sections, length and rate
+
+The bar below the steps shows four sections of 16 steps. Click one to see its steps. Its switch turns it on or off. A section that is off is skipped, and keeps its steps for later. For example, with sections 1 and 3 on, the sequence plays steps 1 to 16 and then 33 to 48. Section 1 always plays.
+
+**Length** is the last step that can play, and **Rate** is how long a step is. Every sequence has its own, so a sequence of 12 steps of 1/16 can follow one of 32 steps of 1/8. The pads on the Song screen show both, and you can change them there too. A new sequence begins with a copy of the current length and rate.
 
 ### Give a step its own sound
 
@@ -175,7 +236,7 @@ Right-click a step to slide into it, and scroll on it to add rolls.
 
 1. Click the round **Record** button.
 2. Play. The first key starts the sequence, and in an empty sequence it also becomes the root. Notes land on the nearest step with their velocity and length.
-3. Turn knobs while it runs. Every step that passes takes the value as a lock.
+3. Turn knobs while it runs. Every step that passes takes the value as a lock. The knob turns yellow and follows your hand. When you let go, it moves with what you recorded.
 4. Click **Record** again to stop. One Undo takes back the whole recording.
 
 Knob moves are recorded from Elastomer's own window, not from Ableton's controls or a hardware controller.
@@ -195,6 +256,8 @@ If the current sequence has steps, Elastomer asks where a preset should go:
 
 After that you can go on browsing with the arrows. The presets take the same place without asking again, until you change something.
 
+A preset doesn't change which effects are in the slots, unless they are empty or you have only one sequence.
+
 ### Automation
 
 Automation from your DAW always goes to the sequence that is playing and changes its sound. A sequence that takes over starts with its own settings, until the automation moves again.
@@ -203,7 +266,7 @@ Automation from your DAW always goes to the sequence that is playing and changes
 
 ![The Song screen](images/song.png)
 
-The pads are the same 16 sequences as on the Sound screen, with a view of their steps. Click one to play it.
+The pads are the same 16 sequences as on the Sound screen, with a view of their steps, their length and their rate. Click one to play it. **Rate** and **Length** above the pads belong to the sequence that is selected.
 
 ### Arrange
 
@@ -251,9 +314,9 @@ Start from the **Init** preset each time.
 
 ## Saving
 
-Your DAW saves everything with the project: all sequences with their sounds, steps and drawn waves, the arrangement and the master chain. To use one elsewhere, click **Save** to write it to an `.elasto` file. **Save all sequences** in the slot's menu writes the whole set and its arrangement to an `.elastoset` file. **Open** reads both.
+Your DAW saves everything with the project: all sequences with their sounds, steps and drawn waves, the arrangement, the loaded effects and the master chain. To use one elsewhere, click **Save** to write it to an `.elasto` file. **Save all sequences** in the slot's menu writes the whole set and its arrangement to an `.elastoset` file. **Open** reads both.
 
-Projects and files from versions 1.0 and 1.1 open as a single sequence.
+Projects and files from earlier versions still open. Those from 1.0 and 1.1 become a single sequence.
 
 ## If something isn't right
 
@@ -269,7 +332,8 @@ Projects and files from versions 1.0 and 1.1 open as a single sequence.
 | A sequence doesn't stop | Turn off **Latch**. In Host mode, stop the song or turn off **Play arrangement** |
 | Sequences change by themselves | Turn off **Play arrangement**, and look for automation of **Sequence** in your DAW |
 | The lowest keys make no sound | Turn off **Launch keys** |
-| Typing a name does nothing | Some DAWs keep the keyboard to themselves. Click one of the suggested names |
+| Typing does nothing | Some DAWs keep the keyboard to themselves. Click the number keys or a suggested name instead |
+| Some steps are skipped | Their section is off, or they come after **Length** |
 | Presets don't appear in the DAW's browser | They are in the menu at the top of Elastomer's own window |
 | The CPU load is high | Lower Unison, or use Mono instead of Poly. Turn on **Fewer screen updates**, or close the window |
 

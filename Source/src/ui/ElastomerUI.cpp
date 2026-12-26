@@ -8,6 +8,7 @@
 #include "DistrhoUI.hpp"
 #include "Fonts.hpp"
 #include "Header.hpp"
+#include "NoteKeys.hpp"
 #include "Overlays.hpp"
 #include "Panel.hpp"
 #include "Performance.hpp"
@@ -51,6 +52,7 @@ protected:
     bool onScroll(const ScrollEvent& event) override;
     bool onKeyboard(const KeyboardEvent& event) override;
     bool onCharacterInput(const CharacterInputEvent& event) override;
+    void uiFocus(bool focus, DGL_NAMESPACE::CrossingMode mode) override;
 
 private:
     // HostLink
@@ -70,6 +72,10 @@ private:
     void requestFile(FileRequest request) override;
     void loadPreset(Sequence preset) override;
     void askForName() override;
+    void askForValue(ValueQuestion question) override;
+
+    const NoteKeys* noteKeys() const override { return isStandalone_ ? &noteKeys_ : nullptr; }
+
     void playNote(int note) override;
     void toggleSettings() override;
 
@@ -151,6 +157,9 @@ private:
     double lastDraw_ = 0;
     double saveSettingsAt_ = 0; ///< 0: nothing to save
     int playingNote_ = -1;
+    const bool isStandalone_ = std::strstr(DISTRHO::getPluginFormatName(), "Standalone") != nullptr;
+    NoteKeys noteKeys_{
+        [this](int note, int velocity) { sendNote(0, static_cast<uint8_t>(note), static_cast<uint8_t>(velocity)); }};
     FileRequest fileRequest_ = FileRequest::OpenPreset;
 
     DISTRHO_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ElastomerUI)
@@ -177,6 +186,10 @@ ElastomerUI::ElastomerUI()
     setSize(static_cast<uint>(settings_.width * scale), static_cast<uint>(settings_.height * scale));
     relayout();
     followWindowSize();
+    if (isStandalone_) {
+        getWindow().setIgnoringKeyRepeat(true);
+        showMessage("Play with your keyboard: A to L are the white keys, Z and X change the octave");
+    }
 }
 
 ElastomerUI::~ElastomerUI() {
@@ -311,6 +324,31 @@ void ElastomerUI::openMenu(const Rect& anchor, std::vector<MenuItem> items, std:
     menu_.open(anchor, std::move(items), std::move(pick));
 }
 
+void ElastomerUI::askForValue(ValueQuestion value) {
+    noteKeys_.releaseAll(); // their release would go to the text field
+    Dialog::Question question;
+    question.title = value.title;
+    question.body = value.range;
+    question.input = value.current;
+    question.replaces = true;
+    question.suggestions = value.names;
+    question.keypad = value.names.empty();
+    question.buttons = {"Set", "Cancel"};
+    if (value.reset)
+        question.buttons.insert(question.buttons.begin() + 1, "Default");
+    question.check = [this, apply = value.apply](const std::string& text) {
+        session_.beginGesture();
+        return apply(text);
+    };
+    dialog_.open(std::move(question), [this, reset = value.reset](int button, const std::string&) {
+        if (button != 1 || !reset)
+            return;
+        session_.beginGesture();
+        reset();
+    });
+    touch();
+}
+
 void ElastomerUI::playNote(int note) {
     constexpr uint8_t kVelocity = 105;
     if (note >= 0)
@@ -383,6 +421,8 @@ void ElastomerUI::openFile(const std::string& path) {
     LoadedFile file = loadFile(path, error);
     if (file.sequence) {
         file.sequence->name = Sequence::cleanName(files::baseName(path, kPresetExtension));
+        if (session_.missesEffects(*file.sequence) && !session_.rack().isEmpty())
+            showMessage("This sound was made with other effects. The ones you have loaded stay");
         loadPreset(std::move(*file.sequence));
         return;
     }
@@ -543,6 +583,8 @@ void ElastomerUI::onNanoDisplay() {
     lastDraw_ = time;
     dirty_ = false;
 
+    for (Panel* panel : shownPanels_)
+        panel->refresh();
     scale(arrangement_.scale, arrangement_.scale);
     Canvas canvas(*this, fonts_, theme_, arrangement_.scale);
     const Rect window = arrangement_.window;
@@ -720,6 +762,10 @@ bool ElastomerUI::onScroll(const ScrollEvent& event) {
 
 bool ElastomerUI::onKeyboard(const KeyboardEvent& event) {
     constexpr uint kEnter = 13;
+    if (isStandalone_ && !event.press && noteKeys_.release(event.key)) { // also while a dialog is open
+        touch();
+        return true;
+    }
     if (dialog_.isOpen()) { // takes every key, so that typing a name does not trigger anything in the host
         if (event.press && event.key == kKeyEscape)
             dialog_.close();
@@ -740,6 +786,13 @@ bool ElastomerUI::onKeyboard(const KeyboardEvent& event) {
         touch();
         return true;
     }
+    constexpr uint kShortcut = kModifierControl | kModifierSuper | kModifierAlt;
+    if (isStandalone_ && (event.mod & kShortcut) == 0 && noteKeys_.press(event.key)) {
+        if (const std::string message = noteKeys_.takeMessage(); !message.empty())
+            showMessage(message);
+        touch();
+        return true;
+    }
     if (event.key != kKeyEscape)
         return false;
     if (menu_.isOpen())
@@ -752,6 +805,13 @@ bool ElastomerUI::onKeyboard(const KeyboardEvent& event) {
         return false; // let the host have it
     touch();
     return true;
+}
+
+/// Another window gets the keyboard now, so the release of a held key would never arrive.
+void ElastomerUI::uiFocus(bool focus, DGL_NAMESPACE::CrossingMode) {
+    if (!focus)
+        noteKeys_.releaseAll();
+    touch();
 }
 
 bool ElastomerUI::onCharacterInput(const CharacterInputEvent& event) {

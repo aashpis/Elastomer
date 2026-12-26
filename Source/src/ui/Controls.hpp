@@ -7,6 +7,12 @@
 
 namespace elasto::ui {
 
+inline constexpr const char* kTypingHint = " Double-click to type a value.";
+
+/// Asks for a whole number that is not a parameter. `set` is only called with valid ones.
+void askForWhole(UiContext& context, const std::string& name, int low, int high, int current,
+                 std::function<void(int)> set);
+
 /// Shared behaviour of controls that edit one parameter.
 class ParamControl : public Widget {
 public:
@@ -18,9 +24,12 @@ public:
 
     bool isShared() const override { return isGlobalParam(param_); }
 
+    /// Lets the user type a value.
+    bool doubleClick(const Mouse&) override;
+
 protected:
     /// Accent of this control, or the lock colour while a lock is shown.
-    Rgb accent(const Theme& theme) const { return theme.role(session().isLocked(param_) ? Role::Locks : role_); }
+    Rgb accent(const Theme& theme) const { return theme.role(session().showsLock(param_) ? Role::Locks : role_); }
 
     /// Continues a drag; `distance` is in fractions of the whole range.
     void dragBy(float distance, bool fine);
@@ -47,7 +56,6 @@ public:
 
     void release() override { endDrag(); }
 
-    bool doubleClick(const Mouse&) override;
     bool scroll(const Mouse& mouse, float amount) override;
 
     static constexpr float kMinWidth = 47, kMinHeight = 56;
@@ -62,6 +70,10 @@ public:
 
     void draw(Canvas& canvas, const DrawState& state) override;
     void press(const Mouse&) override;
+
+    bool doubleClick(const Mouse&) override { return false; } // the list shows everything that is possible
+
+    Tip tip(Point) const override;
     bool scroll(const Mouse& mouse, float amount) override;
 
     static constexpr float kHeight = 23;
@@ -85,7 +97,6 @@ public:
 
     void release() override { endDrag(); }
 
-    bool doubleClick(const Mouse&) override;
     bool scroll(const Mouse& mouse, float amount) override;
 
 private:
@@ -112,9 +123,10 @@ public:
     void draw(Canvas& canvas, const DrawState& state) override;
     void press(const Mouse&) override;
     void drag(const Mouse& mouse) override;
+    bool doubleClick(const Mouse&) override;
     bool scroll(const Mouse& mouse, float amount) override;
 
-    Tip tip(Point) const override { return {look_.name, "", look_.help}; }
+    Tip tip(Point) const override { return {look_.name, "", std::string(look_.help) + kTypingHint}; }
 
     bool isShared() const override { return look_.shared; }
 
@@ -140,6 +152,7 @@ public:
         std::function<std::string()> liveText;  ///< replaces `text`
         std::function<Canvas::Icon()> liveIcon; ///< replaces `icon`
         bool primary = false;                   ///< always filled with the accent
+        bool opensMenu = false;                 ///< looks like a Selector
     };
 
     Button(UiContext& context, Look look, std::function<void()> action)

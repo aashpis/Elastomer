@@ -35,6 +35,20 @@ struct MenuItem {
     std::optional<Rgb> swatch = {}; ///< shown before the text
 };
 
+/// A value that the user may type.
+struct ValueQuestion {
+    std::string title;              ///< what it is
+    std::string current;            ///< the present value, as shown
+    std::string range;              ///< what may be typed
+    std::vector<std::string> names; ///< offered for clicking; without them there is a number pad
+
+    /// Applies the text. Returns what is wrong with it, or nothing if it was accepted.
+    std::function<std::string(const std::string&)> apply;
+    std::function<void()> reset; ///< back to the usual value; may be empty
+};
+
+class NoteKeys;
+
 enum class FileRequest { SavePreset, SaveBank, OpenPreset, ImportWaveA, ImportWaveB };
 
 /// Adds all built-in presets under their categories. The value of an item is its index.
@@ -48,6 +62,8 @@ public:
     virtual void requestFile(FileRequest request) = 0;
     virtual void loadPreset(Sequence preset) = 0; ///< asks first if that would put existing steps at risk
     virtual void askForName() = 0;                ///< lets the user rename the shown sequence
+    virtual void askForValue(ValueQuestion question) = 0;
+    virtual const NoteKeys* noteKeys() const = 0; ///< null if the computer keyboard belongs to the host
     virtual void playNote(int note) = 0;          ///< -1 releases the note
     virtual void toggleSettings() = 0;
     virtual void previewColors() = 0;                     ///< shows edited colors without storing them yet

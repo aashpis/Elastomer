@@ -47,6 +47,13 @@ enum class ParamUnit {
     ReleaseTime,
     GainDb,
     CeilingDb,
+    Named,         ///< a knob whose range is divided into the names in `choices`, which ends with a null pointer
+    SignedPercent, ///< -100 .. 100
+    DoublePercent, ///< 0 .. 200
+    ShiftHz,
+    FormantSemis,
+    ChorusMs,
+    PreDelayMs,
 };
 
 /// What may change a parameter besides the knob itself.
@@ -113,6 +120,13 @@ float sanitise(int id, float value);
 /// Writes a value (knob units) the way a person would read it, e.g. "120 ms" or "Latex".
 std::string formatValue(int id, float value);
 
+/// The same for a description that is not in the table, such as a knob of a loaded effect.
+std::string formatValue(const ParamInfo& info, float value);
+
+/// Number of names of a ParamUnit::Named knob, and the one that a position stands for.
+int namedCount(const ParamInfo& info);
+int namedIndex(const ParamInfo& info, float normalised);
+
 /// Index of a choice or integer parameter from its normalised value.
 inline int stepIndex(int id, float normalised) {
     return static_cast<int>(fromNorm(id, normalised));
@@ -159,6 +173,10 @@ float ratio(float n);          ///< 1 .. 20
 float attackSeconds(float n);  ///< 0.3 .. 100 ms
 float releaseSeconds(float n); ///< 10 ms .. 1 s
 float ceilingDb(float n);      ///< -12 .. 0 dB
+float shiftHz(float n);        ///< -2 .. 2 kHz, fine around zero in the middle
+float chorusMs(float n);       ///< 1 .. 40 ms
+inline constexpr float kFormantSemis = 12.0f;
+inline constexpr float kPreDelayMs = 200.0f;
 inline constexpr float kSweepSemis = 64.0f;
 inline constexpr float kSpringSemis = 24.0f;
 inline constexpr float kEqDb = 24.0f;

@@ -9,6 +9,12 @@ Rgb sequenceColor(const Theme& theme, int color) {
     return theme.role(kRoles[static_cast<size_t>(std::clamp(color, 0, kSequenceColors - 1))]);
 }
 
+std::string describeTiming(const Session& session, int slot) {
+    const int steps = session.stepOrder(slot).count();
+    return std::to_string(steps) + (steps == 1 ? " step of " : " steps of ") +
+           formatValue(p_seqR, session.knobOf(slot, p_seqR));
+}
+
 void addToArrangement(UiContext& context, int slot) {
     const bool added = context.session.addBlock(slot);
     context.shell.showMessage(added ? "Sequence " + std::to_string(slot + 1) + " added to the arrangement"
@@ -23,10 +29,11 @@ std::string sequenceTitle(const Session& session, int slot) {
 void drawStepMarks(Canvas& canvas, const Session& session, int slot, const Rect& area, Rgb ink) {
     constexpr float kRange = 24;
     const Pattern& steps = session.bank()[slot].steps;
-    const int length = static_cast<int>(session.knobOf(slot, p_seqL));
+    const StepOrder order = session.stepOrder(slot);
+    const int length = order.count();
     std::vector<Rect> notes, dots;
     for (int i = 0; i < length; ++i) {
-        const Step& step = steps[i];
+        const Step& step = steps[order.at(i)];
         const Rect column = area.column(i, std::max(length, kPageSteps));
         const float height = std::clamp(static_cast<float>(step.note) / kRange, -1.0f, 1.0f);
         const Rect mark{column.x, area.centre().y - height * (area.h / 2 - 2) - 1.5f, std::max(1.5f, column.w - 1), 3};
@@ -162,6 +169,10 @@ void SequenceSlots::drawUsed(Canvas& canvas, int slot, const Rect& r, bool hover
         steps.takeTop(kHeadline - 3);
         inner.y += 4;
         inner.h = kHeadline;
+        constexpr float kRoomForTiming = 78;
+        if (r.h >= kRoomForTiming) // every sequence has its own
+            canvas.textIn(steps.takeBottom(15, 1), describeTiming(session(), slot),
+                          {Font::Regular, 11.5f, shown ? ink : theme.softText});
         drawStepMarks(canvas, session(), slot, steps, shown ? ink : accent);
     }
     const std::string number = std::to_string(slot + 1);
@@ -169,8 +180,10 @@ void SequenceSlots::drawUsed(Canvas& canvas, int slot, const Rect& r, bool hover
     canvas.textIn(inner, sequence.name, {Font::Regular, 12, shown ? ink : theme.softText});
 
     if (shown && session().isRunning()) { // how far it has played
-        const float played = static_cast<float>(std::max(0, Telemetry::read(session().telemetry()->step)) + 1) /
-                             static_cast<float>(std::max(1, session().length()));
+        const StepOrder order = session().stepOrder(slot);
+        const float played =
+            static_cast<float>(order.before(std::max(0, Telemetry::read(session().telemetry()->step))) + 1) /
+            static_cast<float>(order.count());
         canvas.fill({r.x + 4, r.bottom() - 4, (r.w - 8) * std::min(played, 1.0f), 2}, 1, ink);
     }
 }
@@ -223,10 +236,10 @@ Tip SequenceSlots::tip(Point at) const {
     const std::string title = "Sequence " + std::to_string(slot + 1);
     if (!sequence.used)
         return {title, "", "Empty. Click to start a new sequence here with the current sound."};
+    const std::string name = sequence.name + (sequence.name.empty() ? "" : ", ") + describeTiming(session(), slot);
     if (slot == session().shown())
-        return {title, sequence.name,
-                "Playing and being edited. Every knob belongs to this sequence. Right-click for more."};
-    return {title, sequence.name,
+        return {title, name, "Playing and being edited. Every knob belongs to this sequence. Right-click for more."};
+    return {title, name,
             "Click to play it. If a sequence is running, it takes over when Launch says so. Right-click to delete it."};
 }
 

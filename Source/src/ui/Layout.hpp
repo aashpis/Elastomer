@@ -32,13 +32,17 @@ enum class PanelId {
     MasterEq,
     MasterCompressor,
     MasterLimiter,
+    Slot1,
+    Slot2,
+    Slot3,
+    Slot4,
     Count
 };
 
-/// The two halves of the interface: designing sounds, and putting sequences together.
-enum class Screen { Sound, Song };
+/// The parts of the interface: designing sounds, loading effects, and putting sequences together.
+enum class Screen { Sound, Effects, Song };
 
-inline constexpr int kScreens = 2;
+inline constexpr int kScreens = 3;
 
 inline constexpr int kPanels = static_cast<int>(PanelId::Count);
 
@@ -58,7 +62,7 @@ struct Arrangement {
     std::vector<PanelSlot> panels;  ///< the panels of that page
 };
 
-inline constexpr float kSwitchInHeaderFrom = 940; ///< header width with room for the screen switch
+inline constexpr float kSwitchInHeaderFrom = 1000; ///< header width with room for the screen switch
 inline constexpr float kSmallestScale = 0.9f;
 inline constexpr float kFullWidth = 1240, kFullHeight = 876; ///< logical size at which every panel fits at once
 

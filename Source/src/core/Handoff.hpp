@@ -32,6 +32,9 @@ public:
         delete pending_.exchange(next.release(), std::memory_order_acq_rel);
     }
 
+    /// Audio thread: true if something waits to be collected.
+    bool isPending() const { return pending_.load(std::memory_order_relaxed) != nullptr; }
+
     /// Audio thread: replaces `current` if something new was published. Returns true when it changed.
     bool collect(std::unique_ptr<T>& current) {
         if (pending_.load(std::memory_order_relaxed) == nullptr)

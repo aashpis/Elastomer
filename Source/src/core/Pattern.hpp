@@ -5,6 +5,7 @@
 #pragma once
 #include "Params.hpp"
 #include <array>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -15,6 +16,11 @@ inline constexpr int kPages = 4;
 inline constexpr int kSteps = kPages * kPageSteps;
 inline constexpr int kMaxStepNote = 36; ///< note offset range in semitones, both ways
 inline constexpr int kMaxRolls = 8;
+
+/// The switch of a section, 1..kPages-1. The first section always plays.
+constexpr int sectionParam(int page) {
+    return p_sec2 + page - 1;
+}
 
 /// One value per parameter in normalised units; kUnlocked where the step leaves the knob alone.
 class LockRow {
@@ -66,6 +72,63 @@ struct Step {
 };
 
 /**
+ * Which steps play, in what order: those up to the length, without the sections that are turned off.
+ *
+ * A section is a page of sixteen steps. The first one always plays, so there is always at least one step.
+ */
+class StepOrder {
+public:
+    /// @param length last step that plays, 1..kSteps  @param sections bit n is set if section n is on; bit 0 is ignored
+    StepOrder(int length, unsigned sections) {
+        for (int page = 0; page < kPages; ++page) {
+            const bool on = page == 0 || (sections >> page & 1u) != 0;
+            const int reached = length - page * kPageSteps;
+            played_[static_cast<size_t>(page)] = !on || reached < 0 ? 0 : reached < kPageSteps ? reached : kPageSteps;
+        }
+        played_[0] = played_[0] < 1 ? 1 : played_[0];
+    }
+
+    /// Steps in one pass.
+    int count() const { return played_[0] + played_[1] + played_[2] + played_[3]; }
+
+    /// The step that a running counter stands for. It may be negative or beyond the end.
+    int at(int counter) const {
+        const int total = count();
+        int left = ((counter % total) + total) % total, page = 0;
+        while (left >= played_[static_cast<size_t>(page)])
+            left -= played_[static_cast<size_t>(page++)];
+        return page * kPageSteps + left;
+    }
+
+    /// Number of steps that play before `step` in one pass.
+    int before(int step) const {
+        int sum = 0;
+        for (int page = 0; page < step / kPageSteps; ++page)
+            sum += played_[static_cast<size_t>(page)];
+        return sum + step % kPageSteps;
+    }
+
+    bool plays(int step) const { return step % kPageSteps < played_[static_cast<size_t>(step / kPageSteps)]; }
+
+    /// True if any step of a section plays.
+    bool reaches(int page) const { return played_[static_cast<size_t>(page)] > 0; }
+
+    /// True if a pass contains one of the steps in `mask`, see Pattern::triggers().
+    bool playsAny(uint64_t mask) const {
+        for (int page = 0; page < kPages; ++page) {
+            const int played = played_[static_cast<size_t>(page)];
+            const uint64_t steps = (uint64_t{1} << played) - 1;
+            if ((mask >> (page * kPageSteps) & steps) != 0)
+                return true;
+        }
+        return false;
+    }
+
+private:
+    std::array<int, kPages> played_{}; ///< steps of each section
+};
+
+/**
  * The steps of one sequence.
  *
  * Text form, used in presets and host projects:
@@ -82,8 +145,8 @@ public:
 
     const Step& operator[](int i) const { return steps_[static_cast<size_t>(i)]; }
 
-    /// Index of the first step that plays a note, or kSteps.
-    int firstTrigger() const;
+    /// Bit n is set if step n plays a note.
+    uint64_t triggers() const;
 
     /// True if any step does anything.
     bool isEmpty() const;

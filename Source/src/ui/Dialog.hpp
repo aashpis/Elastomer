@@ -15,6 +15,11 @@ public:
         std::vector<std::string> buttons;     ///< the first one is the suggested one
         std::optional<std::string> input;     ///< text to start with; without it there is no text field
         std::vector<std::string> suggestions; ///< clicking one fills the text field
+        bool keypad = false;                  ///< offers digits for clicking, because hosts may keep the keyboard
+        bool replaces = false;                ///< the first key replaces the text instead of adding to it
+
+        /// Says what is wrong with the text. The first button works only if there is nothing to say.
+        std::function<std::string(const std::string&)> check;
     };
 
     /// Receives the button's index and the text. Not called when the dialog is cancelled.
@@ -43,11 +48,14 @@ private:
         std::vector<Rect> buttons, suggestions;
     };
 
+    const std::vector<std::string>& chips() const;
     Places places(const Rect& window) const;
     void answer(int button);
 
     bool open_ = false;
     Question question_;
+    std::string problem_;    ///< shown instead of the body
+    bool untouched_ = false; ///< the text is still the one to replace
     Answer answer_;
 };
 

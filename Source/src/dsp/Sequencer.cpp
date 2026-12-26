@@ -9,10 +9,6 @@ constexpr double kEarly = 1e-9;          ///< rounding tolerance when comparing 
 constexpr double kLateStart = 0.35;      ///< a start later than this into a step waits for the next one
 constexpr int kAllRolls = kMaxRolls + 1; ///< marks a step as finished
 
-int wrap(int counter, int length) {
-    return ((counter % length) + length) % length;
-}
-
 /// Number of whole units that fit before a position.
 double unitsBefore(double position, double unit) {
     return std::floor((position + kEarly) / unit);
@@ -101,7 +97,7 @@ bool Sequencer::isDue(Launch launch, const Settings& settings) const {
     case Launch::End:
         break;
     }
-    return position_ >= startOf(settings, counter_ + 1) - kEarly && wrap(counter_ + 1, settings.length) == 0;
+    return position_ >= startOf(settings, counter_ + 1) - kEarly && settings.order.at(counter_ + 1) == 0;
 }
 
 void Sequencer::relaunch(Launch launch, const Settings& before, const Pattern& pattern) {
@@ -155,7 +151,7 @@ void Sequencer::enterSteps(const Settings& settings, const Pattern& pattern) {
     constexpr int kMostPerCall = 4; // a chunk is far shorter than a step, so this only guards against bad input
     for (int i = 0; i < kMostPerCall && position_ >= startOf(settings, counter_ + 1) - kEarly; ++i) {
         ++counter_;
-        step_ = wrap(counter_, settings.length);
+        step_ = settings.order.at(counter_);
         if (pattern[step_].isActive())
             locked_ = step_;
         rollsPlayed_ = 0;
@@ -167,7 +163,7 @@ void Sequencer::playStep(const Settings& settings, const Pattern& pattern, Liste
     const double start = startOf(settings, counter_), rollLength = stepBeats(settings.rate) / step.rolls;
     while (step.trigger && rollsPlayed_ < step.rolls && position_ >= start + rollsPlayed_ * rollLength - kEarly) {
         listener.sequencerNote(step, step_);
-        const Step& next = pattern[(step_ + 1) % settings.length];
+        const Step& next = pattern[settings.order.at(counter_ + 1)];
         const bool tied = rollsPlayed_ == step.rolls - 1 && next.trigger && next.slide;
         releaseAt_ = tied || step.gate >= 100 ? -1 : start + (rollsPlayed_ + step.gate / 100.0) * rollLength;
         ++rollsPlayed_;
@@ -182,8 +178,8 @@ void Sequencer::advance(const Settings& settings, const Pattern& pattern, double
         releaseAt_ = -1;
         listener.sequencerRelease();
     }
-    if (step_ >= settings.length)
-        step_ = 0; // the pattern was shortened while playing
+    if (step_ >= 0 && !settings.order.plays(step_)) // shortened, or a section was turned off, while playing
+        step_ = settings.order.at(counter_);
     if (step_ >= 0)
         playStep(settings, pattern, listener);
     position_ += beats;
@@ -194,7 +190,7 @@ Sequencer::Place Sequencer::nearestStep(const Settings& settings) const {
         return {0, true};
     const double middle = (startOf(settings, counter_) + startOf(settings, counter_ + 1)) / 2;
     const bool ahead = position_ > middle;
-    return {wrap(counter_ + (ahead ? 1 : 0), settings.length), ahead};
+    return {settings.order.at(counter_ + (ahead ? 1 : 0)), ahead};
 }
 
 } // namespace elasto

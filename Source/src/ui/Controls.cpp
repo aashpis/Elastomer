@@ -19,11 +19,63 @@ void drawControlFace(Canvas& canvas, const Rect& r, const Widget::DrawState& sta
 // -------------------------------------------------------------------------------------------------------- ParamControl
 
 Tip ParamControl::tip(Point) const {
-    const ParamInfo& info = paramInfo(param_);
+    const ParamInfo& info = session().info(param_);
     Tip tip{info.name, session().text(param_), info.help};
-    if (session().isLocked(param_))
-        tip.body += " This step has its own value; right-click to remove it.";
+    tip.body += session().isLocked(param_) ? " This step has its own value; right-click to remove it."
+                                           : std::string(kTypingHint) + " Right-click to reset.";
     return tip;
+}
+
+bool ParamControl::doubleClick(const Mouse&) {
+    if (param_ == p_tempo && Telemetry::read(session().telemetry()->hostTempo)) {
+        ui.shell.showMessage("Your DAW sets the tempo");
+        return true;
+    }
+    const ParamInfo& info = session().info(param_);
+    ValueQuestion question;
+    question.title = isSlotParam(param_) ? session().fullName(param_) : info.name;
+    question.current = session().text(param_);
+    question.range = "Type a value " + session().describeRange(param_) + ".";
+    if (info.unit == ParamUnit::Named) {
+        question.range = "Choose or type one of these.";
+        question.names.assign(info.choices, info.choices + namedCount(info));
+    }
+    // The sequence can change while the question is open. The value must not end up in another one.
+    const int slot = session().shown(), step = session().selectedStep();
+    const auto isStillThere = [this, slot, step] {
+        return isGlobalParam(param_) || (session().shown() == slot && session().selectedStep() == step);
+    };
+    question.apply = [this, isStillThere](const std::string& text) -> std::string {
+        const TypedValue typed = session().parse(param_, text);
+        if (!typed.ok)
+            return typed.problem;
+        if (isStillThere())
+            session().set(param_, typed.value);
+        else
+            ui.shell.showMessage("Another sequence plays now, so nothing was changed");
+        return {};
+    };
+    question.reset = [this, isStillThere] {
+        if (isStillThere())
+            session().clearLockOrReset(param_);
+    };
+    ui.shell.askForValue(std::move(question));
+    return true;
+}
+
+void askForWhole(UiContext& context, const std::string& name, int low, int high, int current,
+                 std::function<void(int)> set) {
+    ValueQuestion question;
+    question.title = name;
+    question.current = std::to_string(current);
+    question.range = "Type a whole number from " + std::to_string(low) + " to " + std::to_string(high) + ".";
+    question.apply = [low, high, set = std::move(set)](const std::string& text) -> std::string {
+        const TypedValue typed = parseWhole(low, high, text);
+        if (typed.ok)
+            set(static_cast<int>(typed.value));
+        return typed.problem;
+    };
+    context.shell.askForValue(std::move(question));
 }
 
 void ParamControl::beginDrag() {
@@ -44,7 +96,7 @@ void ParamControl::endDrag() {
 
 void Knob::draw(Canvas& canvas, const DrawState& state) {
     const Theme& theme = canvas.theme();
-    const ParamInfo& info = paramInfo(param_);
+    const ParamInfo& info = session().info(param_);
     const Rgb color = accent(theme);
     const float labelHeight = 17;
     const float size = std::clamp(std::min(bounds.w - 6, bounds.h - labelHeight), 24.0f, 58.0f);
@@ -80,13 +132,15 @@ void Knob::drag(const Mouse& mouse) {
     dragBy((mouse.moved.x * 0.3f - mouse.moved.y) / kKnobTravel, mouse.fine);
 }
 
-bool Knob::doubleClick(const Mouse&) {
-    session().set(param_, paramInfo(param_).def);
-    return true;
-}
-
 bool Knob::scroll(const Mouse& mouse, float amount) {
-    const ParamInfo& info = paramInfo(param_);
+    const ParamInfo& info = session().info(param_);
+    if (info.unit == ParamUnit::Named) { // to the middle of the next name
+        const int count = namedCount(info);
+        const int next = std::clamp(namedIndex(info, session().norm(param_)) + (amount > 0 ? 1 : -1), 0, count - 1);
+        const float middle = (static_cast<float>(next) + 0.5f) / static_cast<float>(count);
+        session().set(param_, fromNorm(param_, middle));
+        return true;
+    }
     session().set(param_, session().value(param_) + amount * (info.max - info.min) / 64 * (mouse.fine ? 0.2f : 1.0f));
     return true;
 }
@@ -96,7 +150,7 @@ bool Knob::scroll(const Mouse& mouse, float amount) {
 void Selector::draw(Canvas& canvas, const DrawState& state) {
     const Theme& theme = canvas.theme();
     drawControlFace(canvas, bounds, state);
-    if (session().isLocked(param_))
+    if (session().showsLock(param_))
         canvas.outline(bounds, 6, theme.role(Role::Locks), 2);
     const bool narrow = bounds.w < 60;
     Rect inner = bounds.inset(narrow ? 6 : 8, 0);
@@ -133,9 +187,23 @@ std::vector<MenuItem> Selector::items() const {
         const int param = targets.paramOf(i);
         if (group != std::end(kGroups) && param >= group->firstParam)
             list.push_back({(group++)->title, 0, true, false});
+        if (isSlotParam(param)) { // only what is loaded
+            const EffectInfo& effect = effectInfo(session().rack()[slotOf(param)].type);
+            if (!effect.uses(knobOf(param)))
+                continue;
+            if (knobOf(param) == 0)
+                list.push_back({"Slot " + std::to_string(slotOf(param) + 1) + ": " + effect.name, 0, true, false});
+            list.push_back({session().info(param).label, i, false, i == current});
+            continue;
+        }
         list.push_back({paramInfo(param).name, i, false, i == current});
     }
     return list;
+}
+
+Tip Selector::tip(Point) const {
+    const ParamInfo& info = paramInfo(param_);
+    return {info.name, session().text(param_), info.help};
 }
 
 void Selector::press(const Mouse&) {
@@ -175,11 +243,6 @@ void ValueBar::draw(Canvas& canvas, const DrawState& state) {
         canvas.textIn(bounds.inset(3, 0), busy || name_.empty() ? value : name_,
                       {Font::Bold, 12.5f, theme.text, Align::Centre});
     }
-}
-
-bool ValueBar::doubleClick(const Mouse&) {
-    session().set(param_, paramInfo(param_).def);
-    return true;
 }
 
 bool ValueBar::scroll(const Mouse&, float amount) {
@@ -233,6 +296,16 @@ void NumberBar::drag(const Mouse& mouse) {
     change(dragValue_);
 }
 
+bool NumberBar::doubleClick(const Mouse&) {
+    if (!look_.enabled())
+        return false;
+    askForWhole(ui, look_.name, look_.low, look_.high, get_(), [this](int value) {
+        if (look_.enabled()) // the step or block may be gone by now
+            change(static_cast<float>(value));
+    });
+    return true;
+}
+
 bool NumberBar::scroll(const Mouse&, float amount) {
     if (!look_.enabled())
         return false;
@@ -257,7 +330,11 @@ void Button::draw(Canvas& canvas, const DrawState& state) {
     } else {
         drawControlFace(canvas, bounds, state);
     }
-    if (look_.icon)
+    if (look_.opensMenu) {
+        Rect inner = bounds.inset(8, 0);
+        canvas.icon(Canvas::Icon::Down, inner.takeRight(7, 5).centre(), 7, theme.faintText);
+        canvas.textIn(inner, look_.liveText ? look_.liveText() : look_.text, {Font::Bold, 13, ink});
+    } else if (look_.icon)
         canvas.icon(look_.liveIcon ? look_.liveIcon() : *look_.icon, bounds.centre(), 13, ink);
     else
         canvas.textIn(bounds.inset(5, 0), look_.liveText ? look_.liveText() : look_.text,

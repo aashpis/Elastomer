@@ -884,6 +884,326 @@ TEST("Nothing gets past the ceiling of the limiter, and steady bass stays clean"
     CHECK(error < 0.02f);
 }
 
+// --------------------------------------------------------------------------------------------------------------- rack
+
+namespace {
+
+struct RackRig {
+    EffectRack rack;
+    ParamValues values{};
+    EffectContext context;
+
+    explicit RackRig(EffectType type) {
+        rack.prepare(48000);
+        load(0, type);
+    }
+
+    void load(int slot, EffectType type) {
+        rack.load(slot, type);
+        for (int k = 0; k < kSlotKnobs; ++k)
+            set(slot, k, effectInfo(type).knobs[static_cast<size_t>(k)].def / 127);
+    }
+
+    void set(int slot, int knob, float value) { values[static_cast<size_t>(slotParam(slot, knob))] = value; }
+
+    Stereo run(const std::vector<float>& left, const std::vector<float>& right) {
+        Stereo out{left, right};
+        for (size_t at = 0; at + kChunk <= left.size(); at += kChunk) {
+            rack.process({&out.left[at], &out.right[at], kChunk}, values, context);
+            if (context.beat >= 0)
+                context.beat += kChunk * static_cast<double>(context.bpm) / (60.0 * 48000);
+        }
+        return out;
+    }
+
+    Stereo run(const std::vector<float>& both) { return run(both, both); }
+};
+
+/// Strength of one frequency from sample `from` on; 1 for a full-scale sine.
+float strength(const std::vector<float>& x, double hz, size_t from) {
+    double re = 0, im = 0;
+    for (size_t i = from; i < x.size(); ++i) {
+        const double turn = 2 * 3.14159265358979 * hz * static_cast<double>(i) / 48000;
+        re += static_cast<double>(x[i]) * std::cos(turn);
+        im += static_cast<double>(x[i]) * std::sin(turn);
+    }
+    return static_cast<float>(2 * std::hypot(re, im) / static_cast<double>(x.size() - from));
+}
+
+std::vector<float> whiteNoise(size_t samples, float level, unsigned seed = 5) {
+    std::mt19937 random(seed);
+    std::vector<float> x(samples);
+    for (float& v : x)
+        v = level * (static_cast<float>(random() % 20001) / 10000 - 1);
+    return x;
+}
+
+} // namespace
+
+TEST("An empty rack and a switched-off effect change nothing at all") {
+    const std::vector<float> input = whiteNoise(4800, 0.8f);
+    RackRig empty(EffectType::None);
+    CHECK(empty.run(input).left == input);
+    RackRig off(EffectType::Comb);
+    off.run(input);
+    off.rack.setOn(0, false);
+    off.run(input); // fades out
+    CHECK(off.run(input).left == input);
+    off.rack.setOn(0, true);
+    CHECK(off.run(input).left != input);
+}
+
+TEST("No effect explodes or falls silent for good, whatever its knobs do") {
+    std::mt19937 random(11);
+    const std::vector<float> noise = whiteNoise(24000, 0.9f), silence(48000 * 2, 0.0f);
+    for (int t = 1; t < kEffectTypes; ++t) {
+        RackRig rig(static_cast<EffectType>(t));
+        for (int round = 0; round < 12; ++round) {
+            for (int k = 0; k < kMixKnob; ++k)
+                rig.set(0, k, round == 0 ? 0.0f : round == 1 ? 1.0f : static_cast<float>(random() % 1001) / 1000);
+            rig.set(0, kMixKnob, 1);
+            rig.context.bpm = round % 3 == 0 ? 20.0f : 300.0f;
+            rig.context.pitch = static_cast<float>(random() % 128);
+            rig.context.beat = round % 2 == 0 ? static_cast<double>(random() % 100) : -1;
+            const Stereo out = rig.run(noise, whiteNoise(24000, 0.9f, 77));
+            const float peak = std::max(loudest(out.left), loudest(out.right));
+            CHECK(std::isfinite(level(out.left, 0)) && std::isfinite(level(out.right, 0)) && peak < 60);
+            if (!(peak < 60))
+                std::printf("      %s: %f\n", effectInfo(static_cast<EffectType>(t)).name, static_cast<double>(peak));
+        }
+        rig.load(0, static_cast<EffectType>(t)); // back to its first settings, as good as new
+        rig.context = {};
+        rig.run(silence);
+        CHECK(level(rig.run(noise).left, 12000) > 0.02f);
+    }
+}
+
+TEST("Loading, exchanging and switching effects does not click") {
+    const std::vector<float> tone = sine(110, 0.5f, 9600);
+    const auto biggestStep = [](const std::vector<float>& x) {
+        float step = 0;
+        for (size_t i = 1; i < x.size(); ++i)
+            step = std::max(step, std::fabs(x[i] - x[i - 1]));
+        return step;
+    };
+    // Effects that keep a sine a sine, so that every edge must come from the exchange.
+    for (EffectType type : {EffectType::Chorus, EffectType::Phaser, EffectType::Vowel, EffectType::Widener,
+                            EffectType::Reverb, EffectType::Delay, EffectType::Transient}) {
+        RackRig rig(EffectType::None);
+        std::vector<float> all;
+        const auto play = [&] {
+            const Stereo out = rig.run(tone);
+            all.insert(all.end(), out.left.begin(), out.left.end());
+        };
+        play();
+        rig.load(0, type);
+        play();
+        rig.rack.setOn(0, false);
+        play();
+        rig.rack.setOn(0, true);
+        play();
+        rig.load(0, EffectType::None);
+        play();
+        CHECK(biggestStep(all) < 0.06f); // the sine itself moves by 0.0072
+        if (biggestStep(all) >= 0.06f)
+            std::printf("      %s: %f\n", effectInfo(type).name, static_cast<double>(biggestStep(all)));
+    }
+}
+
+TEST("The frequency shifter moves a tone up or down and leaves no mirror image") {
+    for (float shift : {200.0f, -300.0f}) {
+        RackRig rig(EffectType::Shifter);
+        rig.set(0, 0, 0.5f + 0.5f * std::cbrt(shift / 2000));
+        const Stereo out = rig.run(sine(1000, 0.5f));
+        CHECK_NEAR(strength(out.left, 1000 + static_cast<double>(shift), 24000), 0.5, 0.01);
+        CHECK(strength(out.left, 1000 - static_cast<double>(shift), 24000) < 0.005f);
+        CHECK(strength(out.left, 1000, 24000) < 0.005f);
+    }
+}
+
+TEST("The comb rings at the note that is played") {
+    for (float pitch : {40.0f, 57.0f, 69.0f}) {
+        RackRig rig(EffectType::Comb);
+        rig.context.pitch = pitch;
+        rig.set(0, 3, 0); // no spread
+        rig.set(0, 7, 1);
+        rig.run(std::vector<float>(480, 0.0f));
+        std::vector<float> click(48000, 0.0f);
+        click[0] = 1;
+        const Stereo out = rig.run(click);
+        const double hz = static_cast<double>(noteToHz(pitch));
+        const float inTune = strength(out.left, hz, 2400);
+        CHECK(inTune > strength(out.left, hz * 1.002, 2400) && inTune > strength(out.left, hz * 0.998, 2400));
+    }
+}
+
+TEST("Stutter repeats the first slice of each round in time with the song") {
+    RackRig rig(EffectType::Stutter); // 1/16, 4 repeats
+    rig.context.beat = 0;
+    rig.context.bpm = 120; // a slice is 6000 samples
+    const std::vector<float> noise = whiteNoise(48000, 0.5f);
+    const Stereo out = rig.run(noise);
+    const auto same = [&](size_t a, size_t b) {
+        float difference = 0;
+        for (size_t i = 1000; i < 5000; ++i) // away from the short fades
+            difference = std::max(difference, std::fabs(out.left[a + i] - noise[b + i]));
+        return difference < 0.05f;
+    };
+    CHECK(same(0, 0) && same(6000, 0) && same(18000, 0));
+    CHECK(same(24000, 24000) && same(30000, 24000) && !same(30000, 0));
+
+    RackRig locked(EffectType::Stutter); // only while a step holds Active
+    locked.context.beat = 0;
+    locked.set(0, 5, 0);
+    CHECK(locked.run(noise).left == noise);
+    locked.set(0, 5, 1);
+    const Stereo caught = locked.run(noise);
+    float difference = 0;
+    for (size_t i = 1000; i < 5000; ++i)
+        difference = std::max(difference, std::fabs(caught.left[6000 + i] - noise[i]));
+    CHECK(difference < 0.05f);
+}
+
+TEST("The widener keeps the mono sum and turns width zero into mono") {
+    const std::vector<float> left = whiteNoise(24000, 0.5f, 1), right = whiteNoise(24000, 0.5f, 2);
+    RackRig rig(EffectType::Widener);
+    rig.set(0, 0, 1);
+    rig.set(0, 1, 1);
+    const Stereo wide = rig.run(left, right);
+    float error = 0;
+    for (size_t i = 4800; i < left.size(); ++i)
+        error = std::max(error, std::fabs(wide.left[i] + wide.right[i] - left[i] - right[i]));
+    CHECK(error < 1e-4f && level(wide.left, 0) > 1.2f * level(left, 0));
+    rig.set(0, 0, 0);
+    rig.set(0, 1, 0);
+    rig.run(left, right);
+    const Stereo narrow = rig.run(left, right);
+    CHECK(std::equal(narrow.left.begin() + 4800, narrow.left.end(), narrow.right.begin() + 4800,
+                     [](float a, float b) { return std::fabs(a - b) < 1e-3f; }));
+}
+
+TEST("The transient shaper makes hits sharper and tails longer") {
+    std::vector<float> hits(48000);
+    for (size_t i = 0; i < hits.size(); ++i)
+        hits[i] = 0.3f * std::exp(-static_cast<float>(i % 12000) / 2500) * std::sin(static_cast<float>(i) * 0.05f);
+    const auto part = [](const std::vector<float>& x, size_t from, size_t to) {
+        return level(std::vector<float>(x.begin() + static_cast<long>(from), x.begin() + static_cast<long>(to)), 0);
+    };
+    const auto ratio = [&](float attack, float sustain) {
+        RackRig rig(EffectType::Transient);
+        rig.set(0, 0, attack);
+        rig.set(0, 1, sustain);
+        const std::vector<float> out = rig.run(hits).left;
+        return part(out, 24000, 24400) / part(out, 30000, 34000);
+    };
+    const float plain = ratio(0.5f, 0.5f);
+    CHECK(ratio(1, 0.5f) > 1.3f * plain && ratio(0, 0.5f) < 0.8f * plain && ratio(0.5f, 1) < 0.8f * plain);
+}
+
+TEST("The vowel filter speaks: an A is open, an I is closed") {
+    const std::vector<float> noise = whiteNoise(48000, 0.3f);
+    const auto at = [&](float vowel, double hz) {
+        RackRig rig(EffectType::Vowel);
+        rig.set(0, 0, vowel);
+        const std::vector<float> out = rig.run(noise).left;
+        float sum = 0;
+        for (double f = hz * 0.95; f < hz * 1.05; f += hz * 0.01)
+            sum += strength(out, f, 4800);
+        return sum;
+    };
+    CHECK(at(0, 700) > 2 * at(0, 280) && at(0.5f, 280) > 2 * at(0.5f, 700) && at(0.5f, 2250) > 2 * at(1, 2250));
+}
+
+// ----------------------------------------------------------------------------------------------------------- sections
+
+TEST("Sections that are off are skipped while the timing goes on") {
+    SongRig rig("loop", SequencerMode::Key);
+    rig.engine.setParam(p_song, 0);
+    LiveState& live = rig.engine.live();
+    live.sounds.set(0, p_seqL, 1); // 64 steps
+    live.sounds.set(0, p_sec2, 0);
+    live.sounds.set(0, p_sec4, 0);
+    rig.engine.noteOn(60, 100);
+    rig.beats(3.9);
+    CHECK(rig.step() == 15);
+    rig.beats(0.2);
+    CHECK(rig.step() == 32); // section 3 follows section 1
+    rig.beats(3.95);
+    CHECK(rig.step() == 0);
+    rig.beats(4);
+    CHECK(rig.step() == 32);
+    live.sounds.set(0, p_sec3, 0); // turned off while it plays
+    rig.beats(0.01);
+    CHECK(rig.step() == 0);
+    rig.beats(0.25);
+    CHECK(rig.step() == 1);
+    live.sounds.set(0, p_sec2, 1);
+    rig.beats(4);
+    CHECK(rig.step() < 32 && rig.running());
+}
+
+TEST("Sequences keep their own length and rate, also in the arrangement") {
+    SongRig rig("loop;0,1,0;1,1,0", SequencerMode::Host);
+    LiveState& live = rig.engine.live();
+    live.sounds.set(0, p_seqL, toNorm(p_seqL, 48));
+    live.sounds.set(0, p_sec2, 0); // 32 of 48 steps
+    live.sounds.set(1, p_seqL, toNorm(p_seqL, 6));
+    live.sounds.set(1, p_seqR, toNorm(p_seqR, 1)); // eighths: 3 beats
+    rig.startHost(0);
+    rig.beats(7.9);
+    CHECK(rig.block() == 0 && rig.step() == 47);
+    rig.beats(0.2);
+    CHECK(rig.block() == 1 && rig.step() == 0);
+    rig.beats(2.8);
+    CHECK(rig.block() == 1 && rig.step() == 5);
+    rig.beats(0.2);
+    CHECK(rig.block() == 0 && rig.step() == 0);
+}
+
+TEST("A sequence whose notes are all in skipped sections lets keys play directly") {
+    Rig rig;
+    auto pattern = std::make_unique<Pattern>();
+    (*pattern)[20].trigger = true;
+    rig.engine.setPattern(0, std::move(pattern));
+    rig.engine.setParam(p_seqM, 1);
+    rig.engine.setParam(p_seqL, 32);
+    rig.engine.setParam(p_sec2, 0);
+    rig.run(0.01);
+    rig.engine.noteOn(60, 100);
+    rig.run(0.05);
+    CHECK(rig.sounding() && !rig.running());
+}
+
+TEST("Slot knobs belong to the sequence and can be locked, while the loaded effects are shared") {
+    Rig rig;
+    Rack rack;
+    rack[1].type = EffectType::Widener;
+    rig.engine.setRack(rack);
+    LiveState& live = rig.engine.live();
+    live.used = 0b11;
+    live.sounds.set(0, slotParam(1, 7), 0.25f);
+    live.sounds.set(1, slotParam(1, 7), 0.75f);
+    auto pattern = std::make_unique<Pattern>();
+    (*pattern)[0].trigger = true;
+    (*pattern)[2].trigger = true;
+    (*pattern)[2].locks.set(slotParam(1, 7), 1.0f);
+    rig.engine.setPattern(0, std::move(pattern));
+    rig.engine.setParam(p_seqM, 1);
+    rig.engine.setParam(p_tempo, 120);
+    rig.run(0.01);
+    rig.engine.noteOn(60, 100);
+    const auto heard = [&] { return Telemetry::read(live.telemetry.values[static_cast<size_t>(slotParam(1, 7))]); };
+    rig.run(0.05);
+    CHECK_NEAR(heard(), 0.25, 0.001);
+    rig.run(0.25);
+    CHECK_NEAR(heard(), 1, 0.001);
+    CHECK(Telemetry::read(live.telemetry.lockedStep) == 2);
+    rig.engine.noteOff(60);
+    live.launch(1);
+    rig.run(0.1);
+    CHECK_NEAR(heard(), 0.75, 0.001);
+}
+
 TEST("Squash and Clip never leave the range, whatever goes in") {
     for (const FactoryPreset& preset : factoryPresets()) {
         Rig rig;
@@ -918,6 +1238,10 @@ TEST("Patterns and tables can be replaced while they play (run with ThreadSaniti
             random() % 2 ? rig.engine.live().select(slot) : rig.engine.live().launch(slot);
             rig.engine.live().recording = random() % 8 == 0;
             rig.engine.live().used = random() | 1;
+            Rack rack;
+            rack[static_cast<int>(random() % kRackSlots)] = {static_cast<EffectType>(random() % kEffectTypes),
+                                                             random() % 4 != 0};
+            rig.engine.setRack(rack);
             rig.engine.setSong(
                 std::make_unique<Song>(Song::parse(random() % 2 ? "loop;0,1,0;3,2,5;9,1,0" : "once;1,1,1")));
             rig.engine.live().touched = random() % 4 == 0 ? static_cast<int>(random() % kNumParams) : -1;
@@ -971,6 +1295,10 @@ TEST("Random settings, notes, block sizes and sample rates never break anything"
             song.blocks.push_back({static_cast<int>(random() % 3), 1 + static_cast<int>(random() % 3),
                                    static_cast<int>(random() % 49) - 24});
         engine.setSong(std::make_unique<Song>(song));
+        Rack rack;
+        for (int i = 0; i < kRackSlots; ++i)
+            rack[i] = {static_cast<EffectType>(random() % kEffectTypes), chance(0.8f)};
+        engine.setRack(rack);
         Transport transport;
         transport.barBeats = chance(0.2) ? 0 : 1 + static_cast<double>(random() % 7);
         transport.playing = chance(0.5);
@@ -983,7 +1311,7 @@ TEST("Random settings, notes, block sizes and sample rates never break anything"
             if (chance(0.25))
                 engine.noteOff(static_cast<int>(random() % 128));
             if (chance(0.1))
-                engine.setParam(static_cast<int>(random() % 150) - 5, chance(0.1) ? NAN : unit() * 127);
+                engine.setParam(static_cast<int>(random() % 185) - 5, chance(0.1) ? NAN : unit() * 127);
             if (chance(0.05))
                 transport.beat = unit() * 1000 - 100;
             if (chance(0.05))

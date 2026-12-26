@@ -26,6 +26,9 @@ public:
         layout(bounds.inset(kPadding, kPaddingTop));
     }
 
+    /// Called before every frame, for panels whose content depends on the session.
+    virtual void refresh() {}
+
     /// Draws the background and the title; the widgets are drawn by the window.
     virtual void drawFrame(Canvas& canvas) const;
 
@@ -74,5 +77,6 @@ std::unique_ptr<Panel> makeSequencesPanel(UiContext& context);
 std::unique_ptr<Panel> makeLauncherPanel(UiContext& context);
 std::unique_ptr<Panel> makeArrangerPanel(UiContext& context);
 std::unique_ptr<Panel> makeMasterPanel(UiContext& context, PanelId id);
+std::unique_ptr<Panel> makeSlotPanel(UiContext& context, int slot);
 
 } // namespace elasto::ui

@@ -46,6 +46,15 @@ public:
                 set(0, id, toNorm(id, paramInfo(id).def));
     }
 
+    /// The steps that a sequence plays.
+    StepOrder stepOrder(int slot) const {
+        const auto choice = [&](int id) { return stepIndex(id, get(slot, id)); };
+        unsigned sections = 1;
+        for (int page = 1; page < kPages; ++page)
+            sections |= choice(sectionParam(page)) != 0 ? 1u << page : 0u;
+        return {choice(p_seqL), sections};
+    }
+
     /// The sound in knob units, with the global parameters filled in.
     ParamSet snapshot(int slot) const {
         ParamSet sound;

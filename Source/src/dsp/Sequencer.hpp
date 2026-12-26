@@ -42,7 +42,7 @@ public:
     struct Settings {
         SequencerMode mode = SequencerMode::Key;
         int rate = 3; ///< index of the Rate parameter
-        int length = kPageSteps;
+        StepOrder order{kPageSteps, ~0u};
         float swing = 0; ///< 0..1
     };
 

@@ -5,6 +5,7 @@
 #pragma once
 #include "Pattern.hpp"
 #include "Presets.hpp"
+#include "Rack.hpp"
 #include "Song.hpp"
 #include "UserTable.hpp"
 #include <array>
@@ -44,6 +45,7 @@ struct Sequence {
     ParamSet sound; ///< global parameters are included, but nobody reads them
     Pattern steps;
     std::array<UserTable, kUserTables> tables;
+    std::optional<Rack> rack; ///< only in a file of a single sequence: the effects it was made with
 
     /// Applies the lines of `text` and returns which parts it contained.
     unsigned apply(std::string_view text);
@@ -71,6 +73,7 @@ public:
     unsigned usedMask() const; ///< bit n is set if slot n is used
 
     Song song; ///< the arrangement of these sequences
+    Rack rack; ///< the loaded effects, which all sequences share
 
     std::string toText() const;
 
@@ -91,13 +94,15 @@ public:
         unsigned parts = 0;   ///< of Sequence::Part
         bool selects = false; ///< the slot also became the current one
         bool removed = false; ///< the slot was emptied
-        bool song = false;    ///< the arrangement changed; the other members say nothing
+        bool song = false;    ///< only the arrangement changed
+        bool rack = false;    ///< only the loaded effects changed
     };
 
     /// Message with the given parts of a slot, for applyMessage() of another bank.
     std::string message(int slot, unsigned parts, bool select = false) const;
     static std::string removalMessage(int slot);
     std::string songMessage() const;
+    std::string rackMessage() const;
 
     /// Changes nothing, but every message makes VST3 hosts read the parameters again.
     static std::string refreshMessage(int slot);
@@ -113,8 +118,8 @@ private:
 inline constexpr const char* kPresetExtension = ".elasto";
 inline constexpr const char* kBankExtension = ".elastoset";
 
-/// On failure these explain in `error` what went wrong, in words for the user.
-bool saveSequence(const Sequence& sequence, const std::string& path, std::string& error);
+/// On failure these explain in `error` what went wrong, in words for the user. `rack` holds the effects in use.
+bool saveSequence(const Sequence& sequence, const Rack& rack, const std::string& path, std::string& error);
 bool saveBank(const SequenceBank& bank, const std::string& path, std::string& error);
 
 /// What a file turned out to hold.

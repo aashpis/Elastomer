@@ -251,9 +251,9 @@ P(padY, "Pad Y", "Pad Y", Bipolar, -64, 64, 0, Number, nullptr, kGlobal,
 P(seqM, "Sequencer", "Sequencer Mode", Choice, 0, 2, 0, Number, kSequencerNames, kGlobal,
   "Off plays normally. Key runs the steps while you hold a key. Host follows the song position. Without steps, keys always play normally.")
 P(seqR, "Rate", "Sequencer Rate", Choice, 0, 5, 3, Number, kRateNames, kFixed,
-  "Length of one step, relative to the tempo.")
+  "Length of one step, relative to the tempo. Each sequence has its own rate.")
 P(seqL, "Length", "Sequencer Length", Integer, 1, 64, 16, Number, nullptr, kFixed,
-  "How many steps play before the sequence repeats, up to 64.")
+  "The last step that plays, up to 64. Each sequence has its own length.")
 P(seqS, "Swing", "Sequencer Swing", Unipolar, 0, 127, 0, Percent, nullptr, kFixed,
   "Delays every second step for a shuffled feel.")
 P(tempo, "Tempo", "Fallback Tempo", Integer, 60, 200, 130, Number, nullptr, kGlobal,
@@ -312,4 +312,80 @@ P(mCeil, "Ceiling", "Master Limiter Ceiling", Unipolar, 0, 127, 123.8f, CeilingD
   "The highest level that leaves the limiter.")
 P(mLRel, "Release", "Master Limiter Release", Unipolar, 0, 127, 63.5f, ReleaseTime, nullptr, kGlobal,
   "How fast the limiter lets go after a peak. Short settings are louder but can distort.")
+
+// ---- Step sections (1.4)
+P(sec2, "Section 2", "Section 2", Choice, 0, 1, 1, Number, kOffOnNames, kFixed,
+  "Plays steps 17 to 32, as far as Length reaches. Turned off, they are skipped but kept.")
+P(sec3, "Section 3", "Section 3", Choice, 0, 1, 1, Number, kOffOnNames, kFixed,
+  "Plays steps 33 to 48, as far as Length reaches. Turned off, they are skipped but kept.")
+P(sec4, "Section 4", "Section 4", Choice, 0, 1, 1, Number, kOffOnNames, kFixed,
+  "Plays steps 49 to 64, as far as Length reaches. Turned off, they are skipped but kept.")
+
+// ---- Effect slots (1.4). What a knob does depends on the loaded effect, see Rack.cpp.
+// Only the first five of each slot can be modulated: target numbers end at 96, and changing that would move the
+// automation of every "Dest" parameter in existing projects.
+P(s1k1, "Knob 1", "Slot 1 Knob 1", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 1 of the effect in slot 1.")
+P(s1k2, "Knob 2", "Slot 1 Knob 2", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 2 of the effect in slot 1.")
+P(s1k3, "Knob 3", "Slot 1 Knob 3", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 3 of the effect in slot 1.")
+P(s1k4, "Knob 4", "Slot 1 Knob 4", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 4 of the effect in slot 1.")
+P(s1k5, "Knob 5", "Slot 1 Knob 5", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 5 of the effect in slot 1.")
+P(s1k6, "Knob 6", "Slot 1 Knob 6", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 6 of the effect in slot 1.")
+P(s1k7, "Knob 7", "Slot 1 Knob 7", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 7 of the effect in slot 1.")
+P(s1k8, "Knob 8", "Slot 1 Knob 8", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 8 of the effect in slot 1.")
+P(s2k1, "Knob 1", "Slot 2 Knob 1", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 1 of the effect in slot 2.")
+P(s2k2, "Knob 2", "Slot 2 Knob 2", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 2 of the effect in slot 2.")
+P(s2k3, "Knob 3", "Slot 2 Knob 3", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 3 of the effect in slot 2.")
+P(s2k4, "Knob 4", "Slot 2 Knob 4", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 4 of the effect in slot 2.")
+P(s2k5, "Knob 5", "Slot 2 Knob 5", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 5 of the effect in slot 2.")
+P(s2k6, "Knob 6", "Slot 2 Knob 6", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 6 of the effect in slot 2.")
+P(s2k7, "Knob 7", "Slot 2 Knob 7", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 7 of the effect in slot 2.")
+P(s2k8, "Knob 8", "Slot 2 Knob 8", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 8 of the effect in slot 2.")
+P(s3k1, "Knob 1", "Slot 3 Knob 1", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 1 of the effect in slot 3.")
+P(s3k2, "Knob 2", "Slot 3 Knob 2", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 2 of the effect in slot 3.")
+P(s3k3, "Knob 3", "Slot 3 Knob 3", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 3 of the effect in slot 3.")
+P(s3k4, "Knob 4", "Slot 3 Knob 4", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 4 of the effect in slot 3.")
+P(s3k5, "Knob 5", "Slot 3 Knob 5", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 5 of the effect in slot 3.")
+P(s3k6, "Knob 6", "Slot 3 Knob 6", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 6 of the effect in slot 3.")
+P(s3k7, "Knob 7", "Slot 3 Knob 7", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 7 of the effect in slot 3.")
+P(s3k8, "Knob 8", "Slot 3 Knob 8", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 8 of the effect in slot 3.")
+P(s4k1, "Knob 1", "Slot 4 Knob 1", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 1 of the effect in slot 4.")
+P(s4k2, "Knob 2", "Slot 4 Knob 2", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 2 of the effect in slot 4.")
+P(s4k3, "Knob 3", "Slot 4 Knob 3", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 3 of the effect in slot 4.")
+P(s4k4, "Knob 4", "Slot 4 Knob 4", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 4 of the effect in slot 4.")
+P(s4k5, "Knob 5", "Slot 4 Knob 5", Unipolar, 0, 127, 0, Number, nullptr, kModulate | kLock,
+  "Knob 5 of the effect in slot 4.")
+P(s4k6, "Knob 6", "Slot 4 Knob 6", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 6 of the effect in slot 4.")
+P(s4k7, "Knob 7", "Slot 4 Knob 7", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 7 of the effect in slot 4.")
+P(s4k8, "Knob 8", "Slot 4 Knob 8", Unipolar, 0, 127, 0, Number, nullptr, kLock,
+  "Knob 8 of the effect in slot 4.")
 // clang-format on

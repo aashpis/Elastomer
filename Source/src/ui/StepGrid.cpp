@@ -29,7 +29,7 @@ bool StepGrid::isPlaying(int step) const {
 }
 
 float StepGrid::opacity(int step) const {
-    return step < session().length() ? 1.0f : 0.35f;
+    return session().stepOrder().plays(step) ? 1.0f : 0.35f;
 }
 
 void StepGrid::draw(Canvas& canvas, const DrawState& state) {
@@ -123,10 +123,15 @@ void StepGrid::press(const Mouse& mouse) {
             session().turnSequencerOn();
             ui.shell.showMessage("Sequencer on. Hold a key to hear it");
         }
-        if (hit.step >= session().length()) { // nobody adds a step in order not to hear it
-            const int length = (hit.step / kPageSteps + 1) * kPageSteps;
-            session().set(p_seqL, static_cast<float>(length));
-            ui.shell.showMessage("Length is now " + std::to_string(length) + " steps");
+        if (session().stepOrder().plays(hit.step))
+            break;
+        const int page = hit.step / kPageSteps; // nobody adds a step in order not to hear it
+        if (page > 0 && !session().stepOrder().reaches(page)) {
+            session().setSection(page, true);
+            ui.shell.showMessage("Section " + std::to_string(page + 1) + " is on now");
+        } else {
+            session().set(p_seqL, static_cast<float>((page + 1) * kPageSteps));
+            ui.shell.showMessage("Length is now " + std::to_string(session().length()) + " steps");
         }
         break;
     }
@@ -141,6 +146,19 @@ void StepGrid::drag(const Mouse& mouse) {
     const auto note = static_cast<int>(std::lround(dragNote_));
     if (note != session().pattern()[grabbed_].note)
         session().editStep(grabbed_).note = note;
+}
+
+bool StepGrid::doubleClick(const Mouse& mouse) {
+    const Hit hit = hitAt(mouse.at);
+    if (hit.step < 0 || hit.part != Part::Note)
+        return false;
+    const int slot = session().shown();
+    askForWhole(ui, "Note of step " + std::to_string(hit.step + 1), -kShownNoteRange, kShownNoteRange,
+                session().pattern()[hit.step].note, [this, slot, step = hit.step](int note) {
+                    if (session().shown() == slot)
+                        session().editStep(step).note = note;
+                });
+    return true;
 }
 
 void StepGrid::secondaryClick(const Mouse& mouse) {
@@ -173,7 +191,9 @@ Tip StepGrid::tip(Point at) const {
     switch (hit.part) {
     case Part::Note:
         return {name + " note", "",
-                "Drag up or down to change the note, in semitones from the key you hold. Right-click for zero."};
+                "Drag up or down to change the note, in semitones from the key you hold. Double-click to type it, "
+                "right-click "
+                "for zero."};
     case Part::Trigger:
         return {name, "", "Click to add or remove a note. Right-click to slide into it. Scroll to add rolls."};
     case Part::Lock:
@@ -182,6 +202,83 @@ Tip StepGrid::tip(Point at) const {
     return {name + " locks", "",
             "Click, then turn any knob: the value applies to this step only. The number counts its locks. Right-click "
             "clears them."};
+}
+
+// ---------------------------------------------------------------------------------------------------------- SectionBar
+
+Rect SectionBar::switchOf(int page) const {
+    constexpr float kWidth = 26, kHeight = 14;
+    const Rect r = cell(page);
+    return {r.right() - kWidth - 7, r.centre().y - kHeight / 2, kWidth, kHeight};
+}
+
+int SectionBar::pageAt(Point at) const {
+    for (int page = 0; page < kPages; ++page)
+        if (cell(page).contains(at))
+            return page;
+    return -1;
+}
+
+void SectionBar::toggle(UiContext& context, int page) {
+    if (page <= 0)
+        return context.shell.showMessage("Section 1 always plays");
+    const bool on = !context.session.stepOrder().reaches(page);
+    context.session.setSection(page, on);
+    context.shell.showMessage("Section " + std::to_string(page + 1) +
+                              (on ? " plays now" : " is skipped now. Its steps stay") + ". " +
+                              std::to_string(context.session.stepOrder().count()) + " steps in all");
+}
+
+void SectionBar::draw(Canvas& canvas, const DrawState& state) {
+    const Theme& theme = canvas.theme();
+    const Rgb accent = theme.role(Role::Modulation);
+    const StepOrder order = session().stepOrder();
+    const int step = session().isRunning() ? Telemetry::read(session().telemetry()->step) : -1;
+    for (int page = 0; page < kPages; ++page) {
+        const Rect r = cell(page);
+        const bool on = order.reaches(page);
+        DrawState own;
+        own.hovered = state.hovered && r.contains(hover_);
+        drawControlFace(canvas, r, own);
+        if (page == grid_.page())
+            canvas.outline(r.inset(0.75f), 5.5f, accent, 1.5f);
+        if (step >= 0 && step / kPageSteps == page)
+            canvas.fill({r.x + 5, r.bottom() - 3.5f, r.w - 10, 2}, 1, accent);
+        Rect inner = r.inset(8, 0);
+        if (page > 0) {
+            const Rect pill = switchOf(page);
+            const float knob = pill.h - 4;
+            canvas.fill(pill, pill.h / 2, on ? accent : theme.line);
+            canvas.fillCircle({on ? pill.right() - pill.h / 2 : pill.x + pill.h / 2, pill.centre().y}, knob / 2,
+                              on ? readableOn(accent) : theme.control);
+            inner.w = pill.x - inner.x - 4;
+        }
+        const std::string steps =
+            std::to_string(page * kPageSteps + 1) + " to " + std::to_string((page + 1) * kPageSteps);
+        const std::string title = "Steps " + steps;
+        const bool fits = canvas.textWidth(title, Font::Bold, 12.5f) <= inner.w;
+        canvas.textIn(inner, fits ? title : steps, {Font::Bold, 12.5f, on ? theme.text : theme.faintText});
+    }
+}
+
+void SectionBar::press(const Mouse& mouse) {
+    const int page = pageAt(mouse.at);
+    if (page < 0)
+        return;
+    if (page > 0 && mouse.at.x >= switchOf(page).x - 5)
+        return toggle(ui, page);
+    grid_.openPage(page);
+}
+
+Tip SectionBar::tip(Point at) const {
+    const int page = pageAt(at);
+    if (page < 0)
+        return {};
+    const std::string title = "Section " + std::to_string(page + 1);
+    if (page == 0)
+        return {title, "", "Shows the first sixteen steps. They always play."};
+    return {title, session().stepOrder().reaches(page) ? "On" : "Off",
+            "Click to see these steps. The switch decides whether they play. Turned off, they are skipped but kept."};
 }
 
 // --------------------------------------------------------------------------------------------------------- PageButtons
@@ -198,7 +295,7 @@ void PageButtons::draw(Canvas& canvas, const DrawState& state) {
     const int playing = session().isRunning() ? Telemetry::read(session().telemetry()->step) / kPageSteps : -1;
     for (int page = 0; page < kPages; ++page) {
         const Rect r = bounds.column(page, kPages, 3);
-        const bool open = page == grid_.page(), reached = page * kPageSteps < session().length();
+        const bool open = page == grid_.page(), reached = session().stepOrder().reaches(page);
         const Rgb accent = theme.role(Role::Modulation);
         DrawState own;
         own.hovered = state.hovered && r.contains(hover_);
@@ -223,13 +320,18 @@ void PageButtons::press(const Mouse& mouse) {
         grid_.openPage(page);
 }
 
+void PageButtons::secondaryClick(const Mouse& mouse) {
+    const int page = pageAt(mouse.at);
+    if (page >= 0)
+        SectionBar::toggle(ui, page);
+}
+
 Tip PageButtons::tip(Point at) const {
     const int page = pageAt(at);
     if (page < 0)
         return {};
-    return {
-        "Steps " + std::to_string(page * kPageSteps + 1) + " to " + std::to_string((page + 1) * kPageSteps), "",
-        "Shows these steps. Length sets how many of the 64 play. Adding a step here makes the sequence long enough."};
+    return {"Steps " + std::to_string(page * kPageSteps + 1) + " to " + std::to_string((page + 1) * kPageSteps), "",
+            "Shows these steps. Right-click to turn the section on or off. Adding a step here turns it on."};
 }
 
 } // namespace elasto::ui

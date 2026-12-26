@@ -132,6 +132,8 @@ class LauncherPanel final : public SlotsPanel {
 public:
     explicit LauncherPanel(UiContext& context) : SlotsPanel(context, "Sequences", SequenceSlots::Style::Pads) {
         addControl(add<Selector>(p_seqM, role_), 70);
+        addControl(add<Selector>(p_seqR, role_, "Rate"), 82);
+        addControl(add<ValueBar>(p_seqL, role_, "Length"), 84);
         addLaunch();
         addLatch();
         addRoot();

@@ -93,12 +93,21 @@ void Engine::setSong(std::unique_ptr<Song> song) {
         songBox_.publish(std::move(song));
 }
 
+void Engine::setRack(const Rack& rack) {
+    for (int slot = 0; slot < kRackSlots; ++slot) {
+        effects_.rack().setOn(slot, rack[slot].on);
+        if (rack[slot].type != rack_[slot].type)
+            effects_.rack().load(slot, rack[slot].type);
+    }
+    rack_ = rack;
+}
+
 void Engine::collectPublished() {
     songBox_.collect(song_);
     for (size_t i = 0; i < kSequences; ++i) {
         const bool plays = static_cast<int>(i) == playing_;
         if (boxes_[i].pattern.collect(slots_[i].pattern) && plays)
-            firstTrigger_ = pattern().firstTrigger();
+            triggers_ = pattern().triggers();
         for (size_t t = 0; t < kUserTables; ++t)
             if (boxes_[i].tables[t].collect(slots_[i].tables[t]) && plays)
                 tables_[kFactoryTables + t] = slots_[i].tables[t].get();
@@ -114,7 +123,7 @@ void Engine::followSelection() {
         return;
     playing_ = current;
     const Slot& slot = slots_[static_cast<size_t>(playing_)];
-    firstTrigger_ = slot.pattern->firstTrigger();
+    triggers_ = slot.pattern->triggers();
     for (size_t t = 0; t < kUserTables; ++t)
         tables_[kFactoryTables + t] = slot.tables[t] ? slot.tables[t].get() : &plainTable();
     for (int id = 0; id < kNumParams; ++id) // another sound, not a knob movement: no gliding
@@ -390,6 +399,7 @@ void Engine::process(float* left, float* right, int samples, const Transport& tr
     followPlayStyle();
     followTransport(transport);
     bpm_ = transport.bpm > 1 ? static_cast<float>(transport.bpm) : getParam(p_tempo);
+    Telemetry::write(live_.telemetry.hostTempo, transport.bpm > 1);
     const StereoChunk block{left, right, samples};
 
     const bool playing = (sequencer_.isRunning() && !isSongOver(samples, transport)) || anyVoiceActive();
@@ -418,7 +428,7 @@ Sequencer::Settings Engine::sequencerSettings() const {
     Sequencer::Settings settings;
     settings.mode = sequencerMode();
     settings.rate = targetChoice(p_seqR);
-    settings.length = std::clamp(targetChoice(p_seqL), 1, kSteps);
+    settings.order = stepOrder(playing_);
     settings.swing = target(p_seqS);
     return settings;
 }
@@ -467,8 +477,7 @@ SongPlace Engine::songPlaceAt(double beat) const {
         constexpr double kEmptySlot = 4; // a bar of silence
         if (!live_.isUsed(slot))
             return kEmptySlot;
-        const auto choice = [&](int id) { return stepIndex(id, live_.sounds.get(slot, id)); };
-        return std::clamp(choice(p_seqL), 1, kSteps) * Sequencer::stepBeats(choice(p_seqR));
+        return stepOrder(slot).count() * Sequencer::stepBeats(stepIndex(p_seqR, live_.sounds.get(slot, p_seqR)));
     });
 }
 
@@ -514,7 +523,14 @@ void Engine::renderChunk(const StereoChunk& out, const Transport& transport) {
     decimators_[1].process(right, out.right, out.samples);
 
     const Voice& lead = voices_[static_cast<size_t>(lead_)];
-    effects_.process(out, lead.values(), lead.pitch(), bpm_, units::volumeDb(target(p_out)));
+    EffectContext context;
+    context.sampleRate = sampleRate_;
+    context.bpm = bpm_;
+    context.pitch = lead.pitch();
+    context.beat = transport.playing        ? transport.beat
+                   : sequencer_.isRunning() ? sequencer_.position() - beatsIn(out.samples)
+                                            : -1.0;
+    effects_.process(out, lead.values(), context, units::volumeDb(target(p_out)));
     master_.process(out, knobs_, sampleRate_);
 
     // A single bad sample would otherwise echo through the delay and reverb for ever.
@@ -551,6 +567,7 @@ void Engine::publish(const StereoChunk& block, bool asleep) {
     Telemetry::write(live_.telemetry.level, lead.level());
     Telemetry::write(live_.telemetry.bpm, bpm_);
     Telemetry::write(live_.telemetry.step, sequencer_.step());
+    Telemetry::write(live_.telemetry.lockedStep, sequencer_.isRunning() ? sequencer_.lockedStep() : -1);
     Telemetry::write(live_.telemetry.running, sequencer_.isRunning());
     Telemetry::write(live_.telemetry.sounding, anyVoiceActive());
     const bool inBlock = inSong_ && sequencer_.isRunning() && place_.block >= 0;

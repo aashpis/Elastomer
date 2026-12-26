@@ -1,6 +1,6 @@
 /**
  * @file UndoHistory.hpp
- * @brief Remembers sequences and the arrangement as they were before each user action.
+ * @brief Remembers sequences, the arrangement and the loaded effects as they were before each user action.
  */
 #pragma once
 #include "core/Sequence.hpp"
@@ -22,6 +22,7 @@ public:
         int current = 0; ///< the sequence that was shown
         std::vector<Saved> sequences;
         std::optional<Song> song; ///< only if the action changed it
+        std::optional<Rack> rack; ///< the same
     };
 
     using Capture = std::function<Step(const Step& like)>; ///< the present state of the same slots
@@ -35,6 +36,7 @@ public:
 
     /// The same for the arrangement. Only the first call of an action counts.
     void remember(int current, const Song& song);
+    void remember(int current, const Rack& rack);
 
     bool canUndo() const { return !past_.empty(); }
 

@@ -1,5 +1,6 @@
 #include "Session.hpp"
 #include "core/Files.hpp"
+#include "core/Text.hpp"
 #include "dsp/Sequencer.hpp"
 #include <algorithm>
 #include <chrono>
@@ -8,8 +9,8 @@
 namespace elasto::ui {
 namespace {
 
-constexpr float kSequencerKey = 1;                  ///< value of p_seqM that runs the steps while a key is held
-constexpr int kTiming[] = {p_seqR, p_seqL, p_seqS}; ///< belong to the steps rather than to the sound
+constexpr float kSequencerKey = 1; ///< value of p_seqM that runs the steps while a key is held
+constexpr int kTiming[] = {p_seqR, p_seqL, p_seqS, p_sec2, p_sec3, p_sec4}; ///< belong to the steps, not to the sound
 
 std::string withExtension(const std::string& path, const std::string& extension) {
     const bool has = path.size() >= extension.size() &&
@@ -36,7 +37,66 @@ Session::Session(HostLink& host, LiveState* live)
 // ---------------------------------------------------------------------------------------------------------- parameters
 
 float Session::value(int param) const {
-    return isLocked(param) ? fromNorm(param, pattern()[selected_].locks.at(param)) : sound_[param];
+    if (isLocked(param))
+        return fromNorm(param, pattern()[selected_].locks.at(param));
+    const std::optional<float> held = recorded(param);
+    return held ? fromNorm(param, *held) : sound_[param];
+}
+
+/// The knobs would otherwise stand still while recording, because a recorded turn goes into the steps.
+std::optional<float> Session::recorded(int param) const {
+    if (!isRecording() || !isRunning() || !paramInfo(param).canLock())
+        return {};
+    if (live_.touched.load(std::memory_order_relaxed) == param)
+        return live_.touchedValue.load(std::memory_order_relaxed);
+    const int step = Telemetry::read(live_.telemetry.lockedStep);
+    if (step >= 0 && pattern()[step].locks.has(param))
+        return pattern()[step].locks.at(param);
+    return {};
+}
+
+const ParamInfo& Session::info(int param) const {
+    if (isSlotParam(param)) {
+        const EffectInfo& effect = effectInfo(rack()[slotOf(param)].type);
+        if (effect.uses(elasto::knobOf(param)))
+            return effect.knobs[static_cast<size_t>(elasto::knobOf(param))];
+    }
+    return paramInfo(param);
+}
+
+std::string Session::fullName(int param) const {
+    if (!isSlotParam(param))
+        return paramInfo(param).name;
+    const int slot = slotOf(param);
+    return std::string(effectInfo(rack()[slot].type).name) + " " + info(param).label + " (slot " +
+           std::to_string(slot + 1) + ")";
+}
+
+std::string Session::text(int param) const {
+    if (isSlotParam(param))
+        return formatValue(info(param), value(param));
+    if (selectsTarget(param)) {
+        const int target = ModTargets::get().paramOf(static_cast<int>(value(param)));
+        return target < 0 ? "None" : fullName(target);
+    }
+    return formatValue(param, value(param));
+}
+
+TypedValue Session::parse(int param, std::string_view text) const {
+    constexpr const char* kForEver = "Until release"; // the last position of the hold time
+    constexpr float kLongestHold = 126.0f;
+    if (param == p_hold && trim(text) == kForEver)
+        return {true, paramInfo(p_hold).max, {}};
+    TypedValue typed = parseValue(info(param), text);
+    if (typed.ok && param == p_hold)
+        typed.value = std::min(typed.value, kLongestHold);
+    if (typed.ok && std::fabs(snapped(param, typed.value) - typed.value) > 0.01f)
+        return {false, 0, "Only whole numbers work here. Type a value " + describeRange(param) + "."};
+    return typed;
+}
+
+std::string Session::describeRange(int param) const {
+    return elasto::describeRange(info(param)) + (param == p_hold ? ", or Until release" : "");
 }
 
 float Session::snapped(int param, float value) const {
@@ -118,6 +178,8 @@ UndoHistory::Capture Session::captured() {
         }
         if (like.song)
             now.song = bank_.song;
+        if (like.rack)
+            now.rack = bank_.rack;
         return now;
     };
 }
@@ -131,7 +193,11 @@ void Session::travel(const UndoHistory::Step* step) {
         bank_.song = *step->song;
         songChanged_ = true;
     }
-    if (step->sequences.empty()) // only the arrangement changed: go on playing whatever plays
+    if (step->rack) {
+        bank_.rack = *step->rack;
+        sendRack();
+    }
+    if (step->sequences.empty()) // no sequence changed: go on playing whatever plays
         return;
     for (const auto& saved : step->sequences) {
         bank_[saved.slot] = saved.content;
@@ -228,8 +294,99 @@ void Session::setArranged(bool on) {
 
 double Session::sequenceBeats(int slot) const {
     constexpr double kEmptySlot = 4;
-    return bank_[slot].used ? knobOf(slot, p_seqL) * Sequencer::stepBeats(static_cast<int>(knobOf(slot, p_seqR)))
+    return bank_[slot].used ? stepOrder(slot).count() * Sequencer::stepBeats(static_cast<int>(knobOf(slot, p_seqR)))
                             : kEmptySlot;
+}
+
+// -------------------------------------------------------------------------------------------------------- effect slots
+
+template <class F>
+void Session::changeEverySequence(F&& change) {
+    for (int slot = 0; slot < kSequences; ++slot) {
+        if (!bank_[slot].used)
+            continue;
+        beforeChange(slot);
+        bank_[slot].sound = live_.sounds.snapshot(slot);
+        change(bank_[slot]);
+        sendSequence(slot, Sequence::kSound | Sequence::kStepData, slot == shown());
+    }
+    sound_ = live_.sounds.snapshot(shown());
+}
+
+void Session::sendRack() {
+    host_.hostSetState(statekey::kEditSequence, bank_.rackMessage());
+}
+
+void Session::loadEffect(int slot, EffectType type) {
+    history_.remember(shown(), bank_.rack);
+    bank_.rack[slot] = {type, true};
+    sendRack(); // before the knobs: from now on, the old effect ignores them while it fades out
+    changeEverySequence([&](Sequence& sequence) {
+        for (int k = 0; k < kSlotKnobs; ++k) {
+            const int param = slotParam(slot, k);
+            sequence.sound[param] = effectInfo(type).knobs[static_cast<size_t>(k)].def;
+            for (int i = 0; i < kSteps; ++i)
+                sequence.steps[i].locks.remove(param);
+        }
+    });
+}
+
+void Session::switchEffect(int slot, bool on) {
+    history_.remember(shown(), bank_.rack);
+    bank_.rack[slot].on = on;
+    sendRack();
+}
+
+void Session::swapEffects(int a, int b) {
+    history_.remember(shown(), bank_.rack);
+    std::swap(bank_.rack[a], bank_.rack[b]);
+    sendRack();
+    const auto moved = [&](int param) { // where a parameter goes
+        const int slot = isSlotParam(param) ? slotOf(param) : -1;
+        return slot == a   ? slotParam(b, elasto::knobOf(param))
+               : slot == b ? slotParam(a, elasto::knobOf(param))
+                           : param;
+    };
+    changeEverySequence([&](Sequence& sequence) {
+        for (int k = 0; k < kSlotKnobs; ++k) {
+            const int here = slotParam(a, k), there = slotParam(b, k);
+            std::swap(sequence.sound[here], sequence.sound[there]);
+            for (int i = 0; i < kSteps; ++i) {
+                LockRow& locks = sequence.steps[i].locks;
+                const float value = locks.at(here);
+                locks.set(here, locks.at(there));
+                locks.set(there, value);
+            }
+        }
+        const ModTargets& targets = ModTargets::get();
+        for (int p = 0; p < kNumParams; ++p) // LFOs keep hold of the knob they were moving
+            if (selectsTarget(p)) {
+                const int target = targets.paramOf(static_cast<int>(sequence.sound[p]));
+                if (target >= 0)
+                    sequence.sound[p] = static_cast<float>(targets.targetOf(moved(target)));
+            }
+    });
+}
+
+void Session::fitEffects(Sequence& preset, int slot) {
+    const bool alone = bank_.usedCount() <= 1 && slot == shown();
+    const bool brings = preset.rack && !preset.rack->isEmpty();
+    if (brings && (rack().isEmpty() || alone) && !(*preset.rack == rack())) {
+        history_.remember(shown(), bank_.rack);
+        bank_.rack = *preset.rack;
+        sendRack();
+    }
+    const bool fits = brings && *preset.rack == rack();
+    preset.rack.reset();
+    if (fits)
+        return;
+    for (int p = 0; p < kNumParams; ++p) { // the effects stay as they are while the user looks for a sound
+        if (!isSlotParam(p))
+            continue;
+        preset.sound[p] = sound_[p];
+        for (int i = 0; i < kSteps; ++i)
+            preset.steps[i].locks.remove(p);
+    }
 }
 
 void Session::addSequence(int slot) {
@@ -314,8 +471,9 @@ Step& Session::editStep(int index) {
 }
 
 bool Session::hasLockAnywhere(int param) const {
+    const StepOrder order = stepOrder();
     for (int i = 0; i < length(); ++i)
-        if (pattern()[i].locks.has(param))
+        if (order.plays(i) && pattern()[i].locks.has(param))
             return true;
     return false;
 }
@@ -332,6 +490,29 @@ void Session::doubleLength() {
     for (int i = from; i < to; ++i)
         editStep(i) = pattern()[i - from];
     set(p_seqL, static_cast<float>(to));
+    for (int page = 1; page < kPages; ++page) // the copies of a silent section are silent too
+        if (page * kPageSteps >= from) {
+            const int source = page - from / kPageSteps;
+            const bool on = from % kPageSteps != 0 || source <= 0 || sound_[sectionParam(source)] > 0.5f;
+            set(sectionParam(page), on ? 1.0f : 0.0f);
+        }
+}
+
+StepOrder Session::stepOrder() const { // from the knobs, which are ahead of the engine by a moment
+    unsigned sections = 1;
+    for (int page = 1; page < kPages; ++page)
+        sections |= sound_[sectionParam(page)] > 0.5f ? 1u << page : 0u;
+    return {length(), sections};
+}
+
+void Session::setSection(int page, bool on) {
+    if (on && length() <= page * kPageSteps) {
+        for (int between = 1; between < page; ++between) // these were silent, and stay so
+            if (length() <= between * kPageSteps)
+                set(sectionParam(between), 0);
+        set(p_seqL, static_cast<float>((page + 1) * kPageSteps));
+    }
+    set(sectionParam(page), on ? 1.0f : 0.0f);
 }
 
 void Session::pasteStep(int index) {
@@ -465,10 +646,12 @@ void Session::load(const Sequence& preset, LoadInto where) {
 
     loading_ = true;
     beforeChange(shown());
+    Sequence fitted = preset;
+    fitEffects(fitted, shown());
     Sequence& sequence = bank_[shown()];
     sequence.tables = preset.tables;
     sequence.name = preset.name;
-    sequence.sound = withTiming(preset.sound, sound_);
+    sequence.sound = withTiming(fitted.sound, sound_);
     sendSequence(shown(), Sequence::kEverything & ~Sequence::kColor, true);
     show(shown());
     loading_ = false;
@@ -483,7 +666,9 @@ void Session::loadOver(const Sequence& preset, int slot) {
     flush();
     beforeChange(slot);
     const int color = bank_[slot].used ? bank_[slot].color : slot % kSequenceColors;
-    bank_[slot] = preset;
+    Sequence fitted = preset;
+    fitEffects(fitted, slot);
+    bank_[slot] = std::move(fitted);
     bank_[slot].used = true;
     bank_[slot].color = color;
     sendSequence(slot, Sequence::kEverything, true);
@@ -499,7 +684,9 @@ void Session::loadBank(const SequenceBank& bank) {
     for (int slot = 0; slot < kSequences; ++slot)
         beforeChange(slot);
     history_.remember(shown(), bank_.song);
+    history_.remember(shown(), bank_.rack);
     bank_ = bank;
+    sendRack();
     unsent_ = {};
     songChanged_ = true;
     for (int slot = 0; slot < kSequences; ++slot)
@@ -530,7 +717,10 @@ void Session::mutate() {
     ParamSet sound = sound_;
     for (int p = 0; p < kNumParams; ++p) {
         const ParamInfo& info = paramInfo(p);
-        if (isGlobalParam(p) || isIn(kUntouched, p) || selectsTarget(p))
+        const bool isIdle =
+            isSlotParam(p) && (elasto::knobOf(p) == kMixKnob || paramInfo(p).label == this->info(p).label ||
+                               this->info(p).unit == ParamUnit::Named);
+        if (isGlobalParam(p) || isIn(kUntouched, p) || selectsTarget(p) || isIdle)
             continue;
         if (p == p_aWave || p == p_bWave) {
             if (chance(0.35f))
@@ -553,7 +743,7 @@ bool Session::saveSequenceTo(const std::string& path, std::string& error) {
     sequence.sound = live_.sounds.snapshot(shown());
     sequence.name = Sequence::cleanName(files::baseName(target, kPresetExtension));
     markChanged(shown(), Sequence::kName);
-    return saveSequence(sequence, target, error);
+    return saveSequence(sequence, bank_.rack, target, error);
 }
 
 bool Session::saveBankTo(const std::string& path, std::string& error) {

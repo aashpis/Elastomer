@@ -16,6 +16,9 @@ std::string sequenceTitle(const Session& session, int slot);
 /// The notes of a sequence as small marks, higher for higher notes. Steps with nothing but locks get a dot below.
 void drawStepMarks(Canvas& canvas, const Session& session, int slot, const Rect& area, Rgb ink);
 
+/// "32 steps of 1/16".
+std::string describeTiming(const Session& session, int slot);
+
 /// Appends a sequence to the arrangement and says so.
 void addToArrangement(UiContext& context, int slot);
 

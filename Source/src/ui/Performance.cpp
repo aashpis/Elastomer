@@ -1,4 +1,5 @@
 #include "Performance.hpp"
+#include "NoteKeys.hpp"
 
 namespace elasto::ui {
 
@@ -107,14 +108,43 @@ void Keyboard::draw(Canvas& canvas, const DrawState&) {
         if (isBlack(note))
             continue;
         const Rect key = keyArea(note);
-        canvas.fill(key, 4, note == playing_ ? pressed : white);
+        canvas.fill(key, 4, isDown(note) ? pressed : white);
+        drawLetter(canvas, note, {key.x, key.bottom() - 24, key.w, 14},
+                   isDown(note) ? readableOn(pressed) : Rgb(0x343a4c));
         if (note % 12 == 0)
-            canvas.text(key.centre().x, key.bottom() - 9, "C" + std::to_string(note / 12 - 1),
-                        {Font::Regular, 11, Rgb(0x5a6072), Align::Centre});
+            canvas.text(key.centre().x, key.bottom() - 9, "C" + std::to_string(note / 12 - 2),
+                        {Font::Regular, 11, Rgb(0x343a4c), Align::Centre});
     }
     for (int note = first; note < end; ++note)
         if (isBlack(note))
-            canvas.fill(keyArea(note), 3, note == playing_ ? pressed : black);
+            drawBlackKey(canvas, note, isDown(note) ? pressed : black);
+}
+
+void Keyboard::drawBlackKey(Canvas& canvas, int note, Rgb face) const {
+    const Rect key = keyArea(note);
+    canvas.fill(key, 3, face);
+    drawLetter(canvas, note, {key.x, key.bottom() - 15, key.w, 13}, readableOn(face));
+}
+
+/// Shows which key of the computer keyboard plays a note.
+void Keyboard::drawLetter(Canvas& canvas, int note, const Rect& area, Rgb ink) const {
+    const NoteKeys* const keys = ui.shell.noteKeys();
+    const char letter = keys != nullptr ? keys->letterFor(note) : '\0';
+    if (letter != 0)
+        canvas.text(area.centre().x, area.centre().y, std::string(1, letter), {Font::Bold, 11, ink, Align::Centre});
+}
+
+bool Keyboard::isDown(int note) const {
+    const NoteKeys* const keys = ui.shell.noteKeys();
+    return note == playing_ || (keys != nullptr && keys->isDown(note));
+}
+
+Tip Keyboard::tip(Point) const {
+    if (ui.shell.noteKeys() == nullptr)
+        return {"Keyboard", "", "Click to play a note. You can hide it in the settings."};
+    return {"Keyboard", "",
+            "Click to play a note, or use the letters on your computer keyboard. Z and X change the octave, C and V "
+            "the velocity. You can hide the piano in the settings."};
 }
 
 } // namespace elasto::ui

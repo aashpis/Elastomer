@@ -449,6 +449,15 @@ public:
         done.enabled = done.active = selected;
         done.tip = {"Done", "", "Stops editing this step. The knobs then change the whole sound again."};
         details_.push_back(add<Button>(done, [this] { ui_.session.selectStep(-1); }));
+        sections_ = add<SectionBar>(*grid_);
+    }
+
+    /// The bottom row edits the selected step. Without one it shows the sections.
+    void refresh() override {
+        const bool selected = ui_.session.selectedStep() >= 0;
+        for (Widget* widget : details_)
+            widget->visible = selected;
+        sections_->visible = !selected;
     }
 
     void drawFrame(Canvas& canvas) const override {
@@ -496,8 +505,11 @@ private:
             if (choice == LockAll)
                 for (int p = 0; p < kNumParams; ++p)
                     sound[p] = session.value(p);
-            else
+            else {
                 sound = Session::factorySequence(choice).sound;
+                for (int p = slotParam(0, 0); p <= slotParam(kRackSlots - 1, kMixKnob); ++p) // the effects stay
+                    sound[p] = session.value(p);
+            }
             session.lockWholeSound(step, sound);
             session.editStep(step).trigger = true;
             ui_.shell.showMessage("Step " + std::to_string(step + 1) + " has its own sound now");
@@ -514,13 +526,15 @@ private:
         const Rect strip = area.takeBottom(kControlHeight, kSpacing);
         for (size_t i = 0; i < details_.size(); ++i)
             details_[i]->bounds = strip.column(static_cast<int>(i), static_cast<int>(details_.size()), 5);
+        sections_->bounds = strip;
         grid_->bounds = area;
+        refresh();
     }
 
     static constexpr float kTitleWidth = 56;
     std::vector<Widget*> settings_, details_;
     StepGrid* grid_;
-    Widget* sound_;
+    Widget *sound_, *sections_;
 };
 
 // ----------------------------------------------------------------------------------------------------------------- pad
@@ -579,6 +593,11 @@ std::unique_ptr<Panel> makePanel(UiContext& context, PanelId id) {
     case PanelId::MasterCompressor:
     case PanelId::MasterLimiter:
         return makeMasterPanel(context, id);
+    case PanelId::Slot1:
+    case PanelId::Slot2:
+    case PanelId::Slot3:
+    case PanelId::Slot4:
+        return makeSlotPanel(context, static_cast<int>(id) - static_cast<int>(PanelId::Slot1));
     case PanelId::Count:
         break;
     }

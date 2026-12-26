@@ -67,6 +67,8 @@ unsigned Sequence::apply(std::string_view text) {
                 continue; // damaged: keep what is there
             tables[table] = std::move(*decoded);
             parts |= kTableA << table;
+        } else if (key == "rack") {
+            rack = Rack::parse(value);
         }
     }
     return parts;
@@ -118,7 +120,7 @@ unsigned SequenceBank::usedMask() const {
 }
 
 std::string SequenceBank::toText() const {
-    std::string text = line("current", std::to_string(current_)) + songMessage();
+    std::string text = line("current", std::to_string(current_)) + songMessage() + rackMessage();
     for (int slot = 0; slot < kSequences; ++slot)
         if ((*this)[slot].used)
             text += line("slot", std::to_string(slot)) + (*this)[slot].toText();
@@ -144,6 +146,8 @@ bool SequenceBank::parse(std::string_view text) {
             current = std::max(0, parseIndex(value, kSequences));
         } else if (key == "song") {
             bank->song = Song::parse(value);
+        } else if (key == "rack") {
+            bank->rack = Rack::parse(value);
         } else if (key == "slot") {
             finish(start);
             slot = parseIndex(value, kSequences);
@@ -169,6 +173,7 @@ void SequenceBank::reduceToOne() {
     slots_[0].used = true;
     current_ = 0;
     song = Song();
+    rack = Rack();
 }
 
 void SequenceBank::applyState(std::string_view key, std::string_view value) {
@@ -179,6 +184,7 @@ void SequenceBank::applyState(std::string_view key, std::string_view value) {
     } else if (key == statekey::kPattern) {
         reduceToOne(); // if there were more, "sequences" follows
         slots_[0].steps = Pattern::parse(value);
+        slots_[0].sound = ParamSet(); // the parameters follow, but an old project does not know the newer ones
     } else if (key == statekey::kPresetName) {
         sequence.name = Sequence::cleanName(value);
     } else {
@@ -214,6 +220,10 @@ std::string SequenceBank::songMessage() const {
     return line("song", song.toText());
 }
 
+std::string SequenceBank::rackMessage() const {
+    return line("rack", rack.toText());
+}
+
 std::string SequenceBank::refreshMessage(int slot) {
     return line("slot", std::to_string(slot));
 }
@@ -225,6 +235,9 @@ SequenceBank::Change SequenceBank::applyMessage(std::string_view text) {
     change.song = kind == "song";
     if (change.song)
         song = Song::parse(first);
+    change.rack = kind == "rack";
+    if (change.rack)
+        rack = Rack::parse(first);
     if (kind != "slot")
         return change;
     change.slot = parseIndex(first, kSequences);
@@ -266,8 +279,8 @@ bool save(const std::string& path, const std::string& text, std::string& error) 
 
 } // namespace
 
-bool saveSequence(const Sequence& sequence, const std::string& path, std::string& error) {
-    return save(path, std::string(kFileHeader) + '\n' + sequence.toText(), error);
+bool saveSequence(const Sequence& sequence, const Rack& rack, const std::string& path, std::string& error) {
+    return save(path, std::string(kFileHeader) + '\n' + line("rack", rack.toText()) + sequence.toText(), error);
 }
 
 bool saveBank(const SequenceBank& bank, const std::string& path, std::string& error) {

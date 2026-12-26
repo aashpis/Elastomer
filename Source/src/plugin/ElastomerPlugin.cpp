@@ -84,6 +84,8 @@ void ElastomerPlugin::setState(const char* key, const char* value) {
         const SequenceBank::Change change = bank_->applyMessage(value);
         if (change.song)
             sendSong();
+        if (change.rack)
+            engine_.setRack(bank_->rack);
         if (change.slot < 0)
             return;
         sendToEngine(change.slot, change.parts);
@@ -102,6 +104,7 @@ void ElastomerPlugin::setState(const char* key, const char* value) {
         engine_.live().used.store(bank_->usedMask(), std::memory_order_relaxed);
         engine_.live().select(bank_->current());
         sendSong();
+        engine_.setRack(bank_->rack);
     } else if (name != statekey::kPresetName) {
         sendToEngine(bank_->current(), Sequence::kTableA | Sequence::kTableB);
     }

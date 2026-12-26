@@ -19,6 +19,16 @@ The files are unsigned, so Windows SmartScreen may warn about the standalone app
 
 ## Changes
 
+**1.4.0**
+- Effects screen with four slots for ten effects: vowel filter, frequency shifter, comb, stutter, chorus, phaser, transient shaper, stereo widener, and a second delay and reverb. The built-in effects stay.
+- Knobs move while you record, and show what was recorded afterwards.
+- Double-click a control to type a value. Values out of range are refused with a message that names the range. Right-click resets.
+- The standalone app plays notes from the computer keyboard.
+- Steps 17 to 32, 33 to 48 and 49 to 64 can be switched off without losing them.
+- The Song screen shows and changes the length and rate of each sequence.
+- Fixed: the piano at the bottom named its octaves one too high.
+- Projects from earlier versions sound the same.
+
 **1.3.0**
 - Song screen with 16 pads that show their steps, and an arranger: put sequences in order, repeat and transpose them, and loop or end.
 - Master chain with a three-band EQ, a compressor and a limiter that adds no delay. All off by default.

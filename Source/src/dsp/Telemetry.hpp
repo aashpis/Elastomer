@@ -25,7 +25,9 @@ struct Telemetry {
     Shared<float> peakLeft{0}, peakRight{0};       ///< with a slow fall
     Shared<float> level{0};                        ///< envelope of the lead voice
     Shared<float> bpm{0};
+    Shared<bool> hostTempo{false};             ///< the host sets the tempo, not the knob
     Shared<int> step{-1};                      ///< sequencer step being played, or -1
+    Shared<int> lockedStep{-1};                ///< the step whose locks are heard, or -1
     Shared<bool> running{false};               ///< the sequencer is playing
     Shared<int> songBlock{-1};                 ///< block of the arrangement being played, or -1
     Shared<int> songRepeat{0};                 ///< of that block, from zero

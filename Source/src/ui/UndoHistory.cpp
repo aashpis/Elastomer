@@ -14,7 +14,7 @@ UndoHistory::Step& UndoHistory::openStep(int current) {
     if (!open_) {
         if (past_.size() == kMostSteps)
             past_.erase(past_.begin());
-        past_.push_back({current, {}, {}});
+        past_.push_back({current, {}, {}, {}});
         open_ = true;
     }
     future_.clear();
@@ -29,6 +29,12 @@ void UndoHistory::remember(int current, const Song& song) {
     Step& step = openStep(current);
     if (!step.song)
         step.song = song;
+}
+
+void UndoHistory::remember(int current, const Rack& rack) {
+    Step& step = openStep(current);
+    if (!step.rack)
+        step.rack = rack;
 }
 
 const UndoHistory::Step* UndoHistory::move(std::vector<Step>& from, std::vector<Step>& to, const Capture& capture) {

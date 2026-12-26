@@ -47,25 +47,36 @@ const std::vector<Plan>& soundPlans() {
     static const Plan kTwoPages{
         {"Sound",
          {{212, {{PanelId::OscA, 380, 1}, {PanelId::OscB, 380, 1}}}, {104, {{PanelId::Mix, 760, 1}}}, kThreeShapers}},
-        {"Effects and sequences",
-         {{176, {{PanelId::Effects, 760, 1}}}, kLfosAndPad, {78, {{PanelId::Sequences, 760, 1}}}, kSteps}}};
-    static const Plan kFivePages{
+        {"Motion and sequences", {kLfosAndPad, {78, {{PanelId::Sequences, 760, 1}}}, kSteps}}};
+    static const Plan kFourPages{
         {"Oscillators", {{212, {{PanelId::OscA, 300, 3}, {PanelId::Mix, 250, 1}, {PanelId::OscB, 300, 3}}}}},
         {"Pitch, volume, filter", {kThreeShapers}},
-        only("Effects", PanelId::Effects, 760, 176),
         {"Motion", {kLfosAndPad}},
         {"Sequences", {kNarrowSequences, kSteps}}};
-    static const Plan kTenPages{only("Osc A", PanelId::OscA, 300),
-                                only("Osc B", PanelId::OscB, 300),
-                                only("Mix", PanelId::Mix, 250),
-                                only("Pitch", PanelId::Pitch, 256),
-                                only("Volume", PanelId::Volume, 256),
-                                only("Filter", PanelId::Filter, 256),
-                                only("Effects", PanelId::Effects, 300),
-                                only("LFOs", PanelId::Lfos, 450),
-                                {"Steps", {kNarrowSequences, {172, {{PanelId::Steps, 480, 1}}}}},
-                                only("Pad", PanelId::Pad, 140, 160)};
-    static const std::vector<Plan> kList{kEverything, kTwoPages, kFivePages, kTenPages};
+    static const Plan kNinePages{
+        only("Osc A", PanelId::OscA, 300),    only("Osc B", PanelId::OscB, 300),
+        only("Mix", PanelId::Mix, 250),       only("Pitch", PanelId::Pitch, 256),
+        only("Volume", PanelId::Volume, 256), only("Filter", PanelId::Filter, 256),
+        only("LFOs", PanelId::Lfos, 450),     {"Steps", {kNarrowSequences, {172, {{PanelId::Steps, 480, 1}}}}},
+        only("Pad", PanelId::Pad, 140, 160)};
+    static const std::vector<Plan> kList{kEverything, kTwoPages, kFourPages, kNinePages};
+    return kList;
+}
+
+/// The same for the effects screen. The built-in effects are also part of the full sound screen.
+const std::vector<Plan>& effectPlans() {
+    static const std::vector<Plan> kList{
+        {{"All",
+          {{150, {{PanelId::Slot1, 424, 1}, {PanelId::Slot2, 424, 1}}},
+           {150, {{PanelId::Slot3, 424, 1}, {PanelId::Slot4, 424, 1}}},
+           {176, {{PanelId::Effects, 760, 1}}}}}},
+        {{"Slots",
+          {{158, {{PanelId::Slot1, 294, 1}, {PanelId::Slot2, 294, 1}}},
+           {158, {{PanelId::Slot3, 294, 1}, {PanelId::Slot4, 294, 1}}}}},
+         only("Built-in effects", PanelId::Effects, 596, 180)},
+        {only("Slot 1", PanelId::Slot1, 294, 158), only("Slot 2", PanelId::Slot2, 294, 158),
+         only("Slot 3", PanelId::Slot3, 294, 158), only("Slot 4", PanelId::Slot4, 294, 158),
+         only("Built-in", PanelId::Effects, 300)}};
     return kList;
 }
 
@@ -133,7 +144,7 @@ struct Frame {
 
 /// Narrow windows have no room for the screen switch in the header, so it moves to the row of the tabs.
 Frame makeFrame(const Rect& window, bool tabs, bool keyboard) {
-    constexpr float kSwitchWidth = 116;
+    constexpr float kSwitchWidth = 172;
     Frame f;
     Rect area = window.inset(kMargin);
     f.header = area.takeTop(kHeaderHeight, kGap);
@@ -160,7 +171,7 @@ Arrangement arrange(float width, float height, float baseScale, bool wantKeyboar
     a.window = {0, 0, width / a.scale, height / a.scale};
 
     // The last plan is used even if it does not fit: some of it is better than nothing.
-    const auto& list = screen == Screen::Sound ? soundPlans() : songPlans();
+    const auto& list = screen == Screen::Sound ? soundPlans() : screen == Screen::Effects ? effectPlans() : songPlans();
     const Plan* plan = &list.back();
     Frame frame = makeFrame(a.window, true, false);
     for (size_t i = 0; i < list.size() * 2; ++i) {

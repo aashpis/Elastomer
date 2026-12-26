@@ -62,9 +62,11 @@ std::string Pattern::toText() const {
     return text;
 }
 
-int Pattern::firstTrigger() const {
-    return static_cast<int>(std::find_if(steps_.begin(), steps_.end(), [](const Step& s) { return s.trigger; }) -
-                            steps_.begin());
+uint64_t Pattern::triggers() const {
+    uint64_t mask = 0;
+    for (int i = 0; i < kSteps; ++i)
+        mask |= (*this)[i].trigger ? uint64_t{1} << i : 0;
+    return mask;
 }
 
 bool Pattern::isEmpty() const {

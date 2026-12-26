@@ -1,9 +1,10 @@
 /**
  * @file EffectsChain.hpp
- * @brief Runs the effects in their fixed order, taking the settings from the lead voice.
+ * @brief Runs the built-in effects in their fixed order, with the slots between them. The lead voice has the settings.
  */
 #pragma once
 #include "../Voice.hpp"
+#include "../rack/EffectRack.hpp"
 #include "Effects.hpp"
 
 namespace elasto {
@@ -16,10 +17,12 @@ public:
 
     /**
      * @param values   normalised parameters of the lead voice, after locks and modulation
-     * @param pitch    MIDI note the body resonates at
+     * @param context  tempo, position, and the note that tuned effects follow
      * @param levelDb  output level; taken from the knob directly, because it is neither locked nor modulated
      */
-    void process(const StereoChunk& audio, const ParamValues& values, float pitch, float bpm, float levelDb);
+    void process(const StereoChunk& audio, const ParamValues& values, const EffectContext& context, float levelDb);
+
+    EffectRack& rack() { return rack_; }
 
 private:
     float sampleRate_ = 48000;
@@ -28,6 +31,7 @@ private:
     BellEq eq_;
     Flanger flanger_;
     Squash squash_;
+    EffectRack rack_;
     TempoDelay delay_;
     Reverb reverb_;
     OutputStage output_;

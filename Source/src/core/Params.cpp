@@ -101,19 +101,33 @@ float sanitise(int id, float value) {
     return info.isStepped() ? std::floor(value + 0.5f) : value;
 }
 
-std::string formatValue(int id, float value) {
-    const ParamInfo& info = paramInfo(id);
-    value = sanitise(id, value);
-    const float n = toNorm(id, value), b = toBipolar(n);
+int namedCount(const ParamInfo& info) {
+    int count = 0;
+    while (info.choices[count] != nullptr)
+        ++count;
+    return count;
+}
 
+int namedIndex(const ParamInfo& info, float normalised) {
+    const int count = namedCount(info);
+    return std::clamp(static_cast<int>(normalised * static_cast<float>(count)), 0, count - 1);
+}
+
+std::string formatValue(int id, float value) {
+    value = sanitise(id, value);
     if (selectsTarget(id)) {
         const int param = ModTargets::get().paramOf(static_cast<int>(value));
         return param < 0 ? "None" : paramInfo(param).name;
     }
+    if (id == p_hold && toNorm(id, value) > 0.995f)
+        return "Until release";
+    return formatValue(paramInfo(id), value);
+}
+
+std::string formatValue(const ParamInfo& info, float value) {
+    const float n = std::clamp((value - info.min) / (info.max - info.min), 0.0f, 1.0f), b = toBipolar(n);
     if (info.kind == ParamKind::Choice)
         return info.choices[static_cast<int>(value)];
-    if (id == p_hold && n > 0.995f)
-        return "Until release";
 
     switch (info.unit) {
     case ParamUnit::Percent:
@@ -167,6 +181,20 @@ std::string formatValue(int id, float value) {
         return print("%+.1f dB", n * units::kMasterGainDb);
     case ParamUnit::CeilingDb:
         return print("%.1f dB", units::ceilingDb(n));
+    case ParamUnit::Named:
+        return info.choices[namedIndex(info, n)];
+    case ParamUnit::SignedPercent:
+        return print("%+.0f %%", b * 100);
+    case ParamUnit::DoublePercent:
+        return print("%.0f %%", n * 200);
+    case ParamUnit::ShiftHz:
+        return print("%+.1f Hz", units::shiftHz(n));
+    case ParamUnit::FormantSemis:
+        return print("%+.1f st", b * units::kFormantSemis);
+    case ParamUnit::ChorusMs:
+        return print("%.1f ms", units::chorusMs(n));
+    case ParamUnit::PreDelayMs:
+        return print("%.0f ms", n * units::kPreDelayMs);
     case ParamUnit::Number:
         break;
     }
@@ -260,6 +288,15 @@ float releaseSeconds(float n) {
 
 float ceilingDb(float n) {
     return -12.0f * (1 - n);
+}
+
+float shiftHz(float n) {
+    const float b = toBipolar(n);
+    return 2000.0f * b * b * b;
+}
+
+float chorusMs(float n) {
+    return 1.0f + 39.0f * n;
 }
 } // namespace units
 

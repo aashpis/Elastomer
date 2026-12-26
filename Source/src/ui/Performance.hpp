@@ -14,6 +14,7 @@ public:
     void draw(Canvas& canvas, const DrawState& state) override;
 
     bool isShared() const override { return true; }
+
     void press(const Mouse& mouse) override;
 
     void drag(const Mouse& mouse) override { move(mouse.at); }
@@ -39,7 +40,7 @@ public:
 
     void release() override { play(-1); }
 
-    Tip tip(Point) const override { return {"Keyboard", "", "Click to play a note. You can hide it in the settings."}; }
+    Tip tip(Point) const override;
 
 private:
     static constexpr float kMinKeyWidth = 19;
@@ -49,6 +50,9 @@ private:
     Rect keyArea(int note) const;
     int noteAt(Point at) const;
     void play(int note);
+    bool isDown(int note) const;
+    void drawBlackKey(Canvas& canvas, int note, Rgb face) const;
+    void drawLetter(Canvas& canvas, int note, const Rect& area, Rgb ink) const;
 
     int playing_ = -1;
 };

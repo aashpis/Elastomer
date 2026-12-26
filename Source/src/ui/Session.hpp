@@ -11,6 +11,7 @@
 #include "UndoHistory.hpp"
 #include "core/Sequence.hpp"
 #include "core/StateKeys.hpp"
+#include "core/ValueText.hpp"
 #include "dsp/LiveState.hpp"
 #include <array>
 #include <memory>
@@ -43,14 +44,25 @@ public:
     /// @param live shared with the engine; without one the session works on its own, as in tests
     Session(HostLink& host, LiveState* live);
 
-    // ---- parameters; "current" means the lock of the selected step if there is one, otherwise the knob
+    // ---- parameters; "current" means the lock of the selected step if there is one, while recording what is being
+    // recorded or was recorded for the playing step, and otherwise the knob
     float value(int param) const; ///< current value in knob units
+
+    /// Name, unit and help of a parameter. For the knob of a slot these come from the loaded effect.
+    const ParamInfo& info(int param) const;
 
     float norm(int param) const { return toNorm(param, value(param)); }
 
     float knob(int param) const { return sound_[param]; } ///< the knob, ignoring locks
 
-    std::string text(int param) const { return formatValue(param, value(param)); }
+    std::string text(int param) const;
+
+    /// Full name, for lists where the surroundings do not tell what it belongs to.
+    std::string fullName(int param) const;
+
+    /// Reads what was typed for a parameter. Set the result with set().
+    TypedValue parse(int param, std::string_view text) const;
+    std::string describeRange(int param) const;
 
     void beginEdit(int param);
     void edit(int param, float value); ///< between beginEdit() and endEdit()
@@ -122,10 +134,31 @@ public:
 
     double sequenceBeats(int slot) const; ///< length of one pass in quarter notes
 
+    // ---- effect slots; the effects are shared, the knobs belong to each sequence
+    const Rack& rack() const { return bank_.rack; }
+
+    /// Puts an effect into a slot and gives every sequence its usual settings. Locks of the slot are removed.
+    void loadEffect(int slot, EffectType type);
+    void switchEffect(int slot, bool on);
+
+    /// Exchanges two slots with all their knobs and locks.
+    void swapEffects(int a, int b);
+
+    /// True if a sound was made with effects that would not be loaded with it, because others are in use.
+    bool missesEffects(const Sequence& preset) const { return preset.rack && !(*preset.rack == rack()); }
+
     // ---- steps of the shown sequence
     const Pattern& pattern() const { return shownSequence().steps; }
 
-    int length() const { return static_cast<int>(sound_[p_seqL]); }
+    int length() const { return static_cast<int>(sound_[p_seqL]); } ///< the last step that can play
+
+    /// The steps that a sequence plays.
+    StepOrder stepOrder(int slot) const { return live_.sounds.stepOrder(slot); }
+
+    StepOrder stepOrder() const;
+
+    /// Turns a section of sixteen steps on or off. Lengthens the sequence if the section lies beyond its end.
+    void setSection(int page, bool on);
 
     Step& editStep(int index); ///< marks the steps as changed
 
@@ -136,6 +169,9 @@ public:
     bool isEditingLocks(int param) const { return selected_ >= 0 && paramInfo(param).canLock(); }
 
     bool isLocked(int param) const { return isEditingLocks(param) && pattern()[selected_].locks.has(param); }
+
+    /// True if the current value is a lock: of the selected step, or of the playing one while recording.
+    bool showsLock(int param) const { return isLocked(param) || recorded(param).has_value(); }
 
     bool hasLockAnywhere(int param) const;
     void clearPattern();
@@ -228,6 +264,16 @@ public:
 
 private:
     const Sequence& shownSequence() const { return bank_[bank_.current()]; }
+
+    std::optional<float> recorded(int param) const; ///< normalised; what recording has written for now
+
+    /// Applies `change(Sequence&)` to the sound and steps of every used sequence.
+    template <class F>
+    void changeEverySequence(F&& change);
+    void sendRack();
+
+    /// Loads the effects a preset brings along if that is possible. Otherwise fits it to the present ones.
+    void fitEffects(Sequence& preset, int slot);
 
     void beforeChange(int slot); ///< remembers a sequence for undo and ends preset browsing
 

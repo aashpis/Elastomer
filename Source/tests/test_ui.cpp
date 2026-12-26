@@ -1,6 +1,7 @@
 // Tests of the interface logic that needs no window: layout, colours, settings and editing.
 #include "check.hpp"
 #include "ui/Layout.hpp"
+#include "ui/NoteKeys.hpp"
 #include "ui/Session.hpp"
 #include "ui/Settings.hpp"
 #include <map>
@@ -49,13 +50,13 @@ bool overlap(const Rect& a, const Rect& b) {
 
 } // namespace
 
-TEST("Every window size shows every panel exactly once, inside the window and without overlap") {
+TEST("Every window size shows every panel, inside the window and without overlap") {
     for (float base : {1.0f, 1.25f, 1.5f, 2.0f}) {
         for (float text : {0.8f, 1.0f, 1.3f, 1.6f}) {
             for (float w = Settings::kMinWidth; w <= 2600; w += 170) {
                 for (float h = Settings::kMinHeight; h <= 1500; h += 130) {
                     std::multiset<PanelId> seen;
-                    for (Screen screen : {Screen::Sound, Screen::Song}) {
+                    for (Screen screen : {Screen::Sound, Screen::Effects, Screen::Song}) {
                         const Arrangement first = arrange(w * base, h * base, base * text, true, screen, 0);
                         for (int page = 0; page < static_cast<int>(first.pages.size()); ++page) {
                             const Arrangement a = arrange(w * base, h * base, base * text, true, screen, page);
@@ -80,8 +81,9 @@ TEST("Every window size shows every panel exactly once, inside the window and wi
                             }
                         }
                     }
-                    CHECK(seen.size() == static_cast<size_t>(kPanels));
-                    CHECK(std::set<PanelId>(seen.begin(), seen.end()).size() == seen.size());
+                    CHECK(std::set<PanelId>(seen.begin(), seen.end()).size() == static_cast<size_t>(kPanels));
+                    for (PanelId id : seen) // the built-in effects may also be on the sound screen
+                        CHECK(seen.count(id) == 1 || (id == PanelId::Effects && seen.count(id) == 2));
                 }
             }
         }
@@ -451,4 +453,149 @@ TEST("Projects without the newer data still open") {
 
 int main() {
     return check::runAll();
+}
+
+TEST("While recording, knobs show what is being recorded and what was recorded") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.set(p_base, 40);
+    host.live.recording = true;
+    host.live.telemetry.running = true;
+    CHECK_NEAR(session.value(p_base), 40, 0.01);
+    CHECK(!session.showsLock(p_base));
+
+    host.live.touchedValue = toNorm(p_base, 100); // the user holds the knob
+    host.live.touched = p_base;
+    CHECK_NEAR(session.value(p_base), 100, 0.05);
+    CHECK(session.showsLock(p_base));
+
+    host.live.touched = -1; // let go: the playing step decides
+    session.editStep(3).locks.set(p_base, toNorm(p_base, 90));
+    host.live.telemetry.lockedStep = 3;
+    CHECK_NEAR(session.value(p_base), 90, 0.05);
+    host.live.telemetry.lockedStep = 4;
+    CHECK_NEAR(session.value(p_base), 40, 0.05);
+    host.live.recording = false;
+    host.live.telemetry.lockedStep = 3;
+    CHECK_NEAR(session.value(p_base), 40, 0.05); // the knob belongs to the sound again
+}
+
+TEST("Loaded effects name the knobs of their slot, belong to all sequences and can be undone") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.addSequence(1);
+    session.flush();
+    host.live.select(0);
+    session.flush();
+    CHECK(session.info(slotParam(0, 0)).name == paramInfo(slotParam(0, 0)).name);
+
+    session.beginGesture();
+    session.loadEffect(0, EffectType::Comb);
+    session.flush();
+    CHECK(host.bank.rack[0].type == EffectType::Comb);
+    const EffectInfo& comb = effectInfo(EffectType::Comb);
+    for (int slot : {0, 1})
+        CHECK_NEAR(session.knobOf(slot, slotParam(0, kMixKnob)), comb.knobs[kMixKnob].def, 0.05);
+    CHECK(std::string(session.info(slotParam(0, 0)).label) == comb.knobs[0].label);
+
+    session.beginGesture();
+    session.set(slotParam(0, 0), 99);
+    session.editStep(2).locks.set(slotParam(0, 1), 0.25f);
+    session.flush();
+    session.beginGesture();
+    session.swapEffects(0, 2);
+    session.flush();
+    CHECK(session.rack()[0].type == EffectType::None && session.rack()[2].type == EffectType::Comb);
+    CHECK_NEAR(session.value(slotParam(2, 0)), 99, 0.05);
+    CHECK_NEAR(session.pattern()[2].locks.at(slotParam(2, 1)), 0.25, 0.001);
+    CHECK(!session.pattern()[2].locks.has(slotParam(0, 1)));
+
+    session.undo();
+    session.flush();
+    CHECK(host.bank.rack[0].type == EffectType::Comb && host.bank.rack[2].type == EffectType::None);
+    CHECK_NEAR(session.value(slotParam(0, 0)), 99, 0.05);
+    session.undo();
+    session.undo();
+    session.flush();
+    CHECK(host.bank.rack.isEmpty());
+}
+
+TEST("A preset leaves the loaded effects alone unless it can bring its own") {
+    FakeHost host;
+    Session session(host, &host.live);
+    Sequence preset = Session::factorySequence(3);
+    preset.rack.emplace();
+    (*preset.rack)[1] = {EffectType::Phaser, true};
+    preset.sound[slotParam(1, 0)] = 77;
+
+    session.load(preset, LoadInto::Current); // nothing is loaded yet
+    session.flush();
+    CHECK(host.bank.rack[1].type == EffectType::Phaser);
+    CHECK_NEAR(session.value(slotParam(1, 0)), 77, 0.05);
+
+    session.addSequence(1);
+    session.flush();
+    (*preset.rack)[1] = {EffectType::Vowel, true};
+    preset.sound[slotParam(1, 0)] = 11;
+    CHECK(session.missesEffects(preset));
+    session.load(preset, LoadInto::Current); // now the other sequence would lose its effect
+    session.flush();
+    CHECK(host.bank.rack[1].type == EffectType::Phaser);
+    CHECK_NEAR(session.value(slotParam(1, 0)), 77, 0.05);
+}
+
+TEST("Sections are switched on their own and reach the length they need") {
+    FakeHost host;
+    Session session(host, &host.live);
+    CHECK(session.length() == 16);
+    session.setSection(3, true); // beyond the end: only this one is wanted
+    CHECK(session.length() == 64 && session.stepOrder().count() == 32);
+    CHECK(session.stepOrder().reaches(3) && !session.stepOrder().reaches(1) && !session.stepOrder().reaches(2));
+    session.setSection(1, true);
+    CHECK(session.stepOrder().count() == 48 && session.stepOrder().at(32) == 48);
+    session.setSection(3, false);
+    CHECK(session.stepOrder().count() == 32 && session.length() == 64);
+    CHECK(session.stepOrder().plays(16) && !session.stepOrder().plays(32));
+}
+
+TEST("Typed values are checked against the range of what the knob controls") {
+    FakeHost host;
+    Session session(host, &host.live);
+    session.loadEffect(0, EffectType::Delay);
+    for (int p = 0; p < kNumParams; ++p) { // whatever is shown can be typed back
+        const TypedValue typed = session.parse(p, session.text(p));
+        CHECK(selectsTarget(p) || typed.ok);
+        if (typed.ok && session.info(p).unit != ParamUnit::Named) // names lead to the middle of their range
+            CHECK(std::fabs(session.norm(p) - toNorm(p, typed.value)) < 0.02f);
+    }
+    const TypedValue wrong = session.parse(p_tempo, "900");
+    CHECK(!wrong.ok && wrong.problem.find("60 to 200") != std::string::npos);
+    CHECK(!session.parse(p_base, "banana").ok && !session.parse(p_seqL, "7.5").ok && !session.parse(p_seqL, "65").ok);
+}
+
+TEST("The computer keyboard plays notes and never leaves one hanging") {
+    std::map<int, int> sounding;
+    NoteKeys keys([&](int note, int velocity) {
+        if (velocity > 0)
+            ++sounding[note];
+        else
+            sounding.erase(note);
+    });
+    CHECK(keys.press('a') && keys.press('a') && keys.press('w')); // the second press is a repeat
+    CHECK(sounding.size() == 2 && sounding[60] == 1 && sounding[61] == 1);
+    CHECK(keys.letterFor(60) == 'A' && keys.letterFor(59) == 0);
+    keys.press('x'); // up an octave while the keys are held
+    CHECK(!keys.takeMessage().empty() && keys.takeMessage().empty());
+    keys.press('D'); // Caps Lock
+    CHECK(sounding.count(76) == 1 && keys.isDown(76));
+    CHECK(keys.release('a') && keys.release('w') && keys.release('d') && !keys.release('d'));
+    CHECK(sounding.empty());
+    CHECK(!keys.press('q') && !keys.press(27) && !keys.press(0xE001));
+    for (int i = 0; i < 12; ++i)
+        keys.press('x');
+    keys.press('a');
+    keys.press(';');
+    CHECK(sounding.size() == 2 && sounding.rbegin()->first <= 127);
+    keys.releaseAll();
+    CHECK(sounding.empty());
 }
